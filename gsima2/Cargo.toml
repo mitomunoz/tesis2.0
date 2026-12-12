@@ -1,0 +1,14 @@
+[package]
+name = "implicit-viewer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# eframe 0.29 usa wgpu 22 (re-exportado como `eframe::wgpu`, así que no hace
+# falta declarar `wgpu` aparte y se evitan desajustes de versión).
+eframe = { version = "0.29", features = ["wgpu"] }
+glam = "0.29"
+bytemuck = { version = "1", features = ["derive"] }
+
+[profile.dev]
+opt-level = 1
