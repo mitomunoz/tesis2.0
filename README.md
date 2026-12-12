@@ -34,6 +34,26 @@ Accurate Surface Extraction for Neural Implicit Shapes](https://phermosilla.gith
 - Renderizado Directo sin Mallas (Sphere Tracing / GPU Raymarching) y Campos Neuronales: Con el poder de las GPU modernas, muchas aplicaciones ya no generan triángulos para visualizar superficies implícitas. Usan Raymarching acelerado por aritmética de intervalos o Signed Distance Fields (SDF) en shaders, logrando resolución infinita al hacer zoom in. Paralelamente, en los últimos años surgieron métodos como Neural Dual Contouring (Chen et al., 2022) y Marching Neurons (2025), que aplican redes neuronales y análisis de rangos para extraer mallas de superficies implícitas complejas. Referencias:
   - [Marching Neurons: Accurate Surface Extraction for Neural Implicit Shapes](https://arxiv.org/html/2509.21007v1)
   
+## ¿Cómo resolver el intérprete matemático hoy?
+
+En los 90 era necesario escribir un parser (árbol sintáctico o notación polaca inversa) y recorrerlo en CPU por cada vértice, lo cual era un cuello de botella enorme. Hoy tenemos dos estrategias superiores:
+
+1. Transpilación JIT (Just-In-Time) a GPU Shader (La más rápida): Escribes un pequeño parser que convierte la cadena de texto del usuario (ej. $sin(x*y) + z^2 - 1$) en código GLSL/WGSL válido, lo inyectas en una plantilla de Compute Shader o Fragment Shader, y el driver gráfico lo compila en milisegundos. La GPU evaluará la función de forma nativa a millones de vértices o píxeles por segundo.
+
+2. Evaluación Simbólica y Diferenciación Automática (Autodiff): Para obtener las normales exactas $\nabla f = (\frac{\partial f}{\partial x}, \frac{\partial f}{\partial y}, \frac{\partial f}{\partial z})$ necesarias para iluminación o para Dual Contouring, hoy puedes implementar diferenciación automática directa (números duales) en el shader, evitando errores de aproximación por diferencias finitas.
+
+## Lenguajes y ecosistemas recomendados para utilizar hoy
+
+Buscando revivir la experiencia de alto rendimiento de C++/OpenGL pero con tecnología actual, de entre las opciones me quedé con el siguiente stack tecnológico, que aúnque no manejo, espero que la IA me ayude a hacerlo.
+
+| Stack Tecnológico    | Nivel de Control    | Ventajas Principales                                                                                                                                                  | Buscamos                                                                     |
+| -------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Rust + wgpu (WebGPU) | Alto (Nativo / Web) | Seguridad de memoria, rendimiento idéntico a C++, acceso directo a Compute Shaders modernos y posibilidad de compilar a WebAssembly para compartirlo en un navegador. | Una experiencia moderna de ingeniería de sistemas, limpia y multiplataforma. |
+
+## Paralelo entre la forma antigua y las nuevas tecnologías
+
+Durante el desarrollo de la tesis en los 90s usamos el método de Triangulación Coxeter-Freudenthal-Kuhn (CFK). Buscando la comparación de esos años hasta hoy exploraremos el renderizado directo por raymarching en GPU, habilitando la posibilidad de cambiar de uno a otro.
+
 ## Para compilar el proyecto
 
 ```bash
