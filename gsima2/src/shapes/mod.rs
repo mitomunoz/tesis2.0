@@ -1,6 +1,7 @@
 pub mod cube;
 pub mod grid;
 pub mod sphere;
+pub mod subdivision;
 
 #[allow(unused_imports)]
 pub use cube::cube;
@@ -8,6 +9,8 @@ pub use cube::cube;
 pub use grid::xyz_grid;
 #[allow(unused_imports)]
 pub use sphere::uv_sphere;
+#[allow(unused_imports)]
+pub use subdivision::spatial_subdivision;
 
 #[cfg(test)]
 mod tests {
@@ -55,5 +58,16 @@ mod tests {
         let g = xyz_grid(5.0, 0.5);
         assert!(!g.vertices.is_empty());
         assert_eq!(g.vertices.len() % 2, 0);
+    }
+
+    #[test]
+    fn spatial_subdivision_generates_27_segments_within_bounds() {
+        let half = 1.8_f32;
+        let sub = spatial_subdivision(half);
+        assert_eq!(sub.vertices.len(), 54);
+        assert!(sub
+            .vertices
+            .iter()
+            .all(|v| v.position.iter().all(|&c| c.abs() <= half + 1e-6)));
     }
 }

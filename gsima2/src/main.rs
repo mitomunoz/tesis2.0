@@ -120,6 +120,7 @@ struct Renderer3d {
     uniform_buffer: wgpu::Buffer,
     meshes: Vec<GpuMesh>,
     grid: GpuLines,
+    subdivision: GpuLines,
 }
 
 impl Renderer3d {
@@ -128,6 +129,7 @@ impl Renderer3d {
         target_format: wgpu::TextureFormat,
         meshes: &[CpuMesh],
         grid: &CpuLines,
+        subdivision: &CpuLines,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("implicit_viewer_shader"),
@@ -251,6 +253,7 @@ impl Renderer3d {
             .map(|mesh| Self::upload_mesh(device, mesh))
             .collect();
         let grid = Self::upload_lines(device, grid);
+        let subdivision = Self::upload_lines(device, subdivision);
 
         Self {
             pipeline,
@@ -259,6 +262,7 @@ impl Renderer3d {
             uniform_buffer,
             meshes: gpu_meshes,
             grid,
+            subdivision,
         }
     }
 
@@ -303,7 +307,9 @@ impl Renderer3d {
 /// Callback que egui ejecuta dentro de su render pass.
 struct Viewport3dCallback {
     uniforms: Uniforms,
+    show_surface: bool,
     show_grid: bool,
+    show_subdivision: bool,
 }
 
 impl CallbackTrait for Viewport3dCallback {
@@ -329,26 +335,34 @@ impl CallbackTrait for Viewport3dCallback {
     ) {
         // egui ya ajusta viewport y scissor al rectángulo del callback.
         if let Some(res) = callback_resources.get::<Renderer3d>() {
-            render_pass.set_pipeline(&res.pipeline);
-            render_pass.set_bind_group(0, &res.bind_group, &[]);
-            for mesh in &res.meshes {
-                render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                render_pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            if self.show_surface {
+                render_pass.set_pipeline(&res.pipeline);
+                render_pass.set_bind_group(0, &res.bind_group, &[]);
+                for mesh in &res.meshes {
+                    render_pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    render_pass
+                        .set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    render_pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                }
             }
 
-            if self.show_grid && res.grid.vertex_count > 0 {
-                render_pass.set_pipeline(&res.line_pipeline);
-                render_pass.set_bind_group(0, &res.bind_group, &[]);
-                render_pass.set_vertex_buffer(0, res.grid.vertex_buffer.slice(..));
-                render_pass.draw(0..res.grid.vertex_count, 0..1);
+            for (lines, visible) in [
+                (&res.grid, self.show_grid),
+                (&res.subdivision, self.show_subdivision),
+            ] {
+                if visible && lines.vertex_count > 0 {
+                    render_pass.set_pipeline(&res.line_pipeline);
+                    render_pass.set_bind_group(0, &res.bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, lines.vertex_buffer.slice(..));
+                    render_pass.draw(0..lines.vertex_count, 0..1);
+                }
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Cámara orbital
+// Cámara orbital y proyección de etiquetas
 // ---------------------------------------------------------------------------
 struct OrbitCamera {
     yaw: f32,
@@ -375,15 +389,81 @@ impl OrbitCamera {
         self.target + self.distance * Vec3::new(cp * sy, sp, cp * cy)
     }
 
-    fn uniforms(&self, aspect: f32) -> Uniforms {
+    fn view_proj(&self, aspect: f32) -> Mat4 {
         let eye = self.eye();
         let view = Mat4::look_at_rh(eye, self.target, Vec3::Y);
         let proj = Mat4::perspective_rh(45f32.to_radians(), aspect, 0.1, 100.0);
+        proj * view
+    }
+
+    fn uniforms(&self, aspect: f32) -> Uniforms {
+        let eye = self.eye();
         let light = Vec3::new(1.0, 1.5, 1.0).normalize();
         Uniforms {
-            view_proj: (proj * view).to_cols_array_2d(),
+            view_proj: self.view_proj(aspect).to_cols_array_2d(),
             eye: [eye.x, eye.y, eye.z, 1.0],
             light_dir: [light.x, light.y, light.z, 0.0],
+        }
+    }
+}
+
+/// Proyecta un punto 3D del espacio mundo a coordenadas 2D dentro de `rect`.
+/// Devuelve `None` si queda detrás de la cámara o fuera del rectángulo visible.
+fn project_world_to_screen(world: Vec3, view_proj: Mat4, rect: egui::Rect) -> Option<egui::Pos2> {
+    let clip = view_proj * world.extend(1.0);
+    if clip.w <= 1e-4 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    if !(0.0..=1.0).contains(&ndc.z) {
+        return None;
+    }
+    let x = rect.left() + (ndc.x * 0.5 + 0.5) * rect.width();
+    let y = rect.top() + (0.5 - ndc.y * 0.5) * rect.height();
+    let pos = egui::pos2(x, y);
+    rect.contains(pos).then_some(pos)
+}
+
+/// Dibuja las unidades enteras (-5..=5, sin 0) y las letras X, Y, Z sobre el viewport 3D.
+fn paint_axis_labels(painter: &egui::Painter, rect: egui::Rect, view_proj: Mat4) {
+    const AXES: [(Vec3, &str, [u8; 3]); 3] = [
+        (Vec3::X, "X", [235, 95, 95]),
+        (Vec3::Y, "Y", [95, 220, 120]),
+        (Vec3::Z, "Z", [105, 160, 245]),
+    ];
+    const MAX_UNIT: i32 = 5;
+
+    for (dir, axis_name, [r, g, b]) in AXES {
+        for unit in -MAX_UNIT..=MAX_UNIT {
+            if unit == 0 {
+                continue;
+            }
+            let world = dir * unit as f32;
+            if let Some(pos) = project_world_to_screen(world, view_proj, rect) {
+                let dist_fade = 1.0 - ((unit.abs() as f32 - 3.5) / 2.5).clamp(0.0, 1.0);
+                let alpha = if unit > 0 {
+                    (130.0 + 95.0 * dist_fade) as u8
+                } else {
+                    (75.0 + 70.0 * dist_fade) as u8
+                };
+                painter.text(
+                    pos + egui::vec2(0.0, -5.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    unit.to_string(),
+                    egui::FontId::monospace(11.0),
+                    egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
+                );
+            }
+        }
+
+        if let Some(pos) = project_world_to_screen(dir * 5.6, view_proj, rect) {
+            painter.text(
+                pos,
+                egui::Align2::CENTER_CENTER,
+                axis_name,
+                egui::FontId::proportional(13.0),
+                egui::Color32::from_rgb(r, g, b),
+            );
         }
     }
 }
@@ -391,10 +471,33 @@ impl OrbitCamera {
 // ---------------------------------------------------------------------------
 // Aplicación
 // ---------------------------------------------------------------------------
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RenderMethod {
+    Cfk,
+    DualContouring,
+    Raymarching,
+}
+
+impl RenderMethod {
+    const ALL: [Self; 3] = [Self::Cfk, Self::DualContouring, Self::Raymarching];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cfk => "CFK (Malla 90s)",
+            Self::DualContouring => "Dual Contouring (Malla adaptativa)",
+            Self::Raymarching => "Raymarching GPU",
+        }
+    }
+}
+
 struct ImplicitApp {
     expression: String,
     status: String,
+    show_surface: bool,
     show_grid: bool,
+    show_axis_numbers: bool,
+    show_subdivision: bool,
+    render_method: RenderMethod,
     camera: OrbitCamera,
     render_state: egui_wgpu::RenderState,
 }
@@ -417,11 +520,13 @@ impl ImplicitApp {
 
         let meshes = build_scene_meshes();
         let grid = shapes::xyz_grid(6.0, 0.5);
+        let subdivision = shapes::spatial_subdivision(1.8);
         let renderer = Renderer3d::new(
             &render_state.device,
             render_state.target_format,
             &meshes,
             &grid,
+            &subdivision,
         );
         render_state
             .renderer
@@ -432,15 +537,19 @@ impl ImplicitApp {
         Self {
             expression: "x^2 + y^2 + z^2 - 1".to_owned(),
             status: "Listo. Escena de ejemplo: esfera y cubo intersectados.".to_owned(),
+            show_surface: true,
             show_grid: true,
+            show_axis_numbers: true,
+            show_subdivision: true,
+            render_method: RenderMethod::Cfk,
             camera: OrbitCamera::default(),
             render_state,
         }
     }
 
-    /// TODO: parsear `self.expression`, evaluar f(x, y, z) en una rejilla y
-    /// extraer la isosuperficie f = 0 (marching cubes). Por ahora solo
-    /// regenera las mallas de ejemplo para validar el flujo CPU -> GPU.
+    /// TODO: parsear `self.expression`, evaluar f(x, y, z) y ejecutar el método
+    /// seleccionado (`self.render_method`). Por ahora solo regenera las mallas
+    /// de ejemplo para validar el flujo CPU -> GPU.
     fn render(&mut self) {
         let meshes = build_scene_meshes();
         let mut renderer = self.render_state.renderer.write();
@@ -448,8 +557,9 @@ impl ImplicitApp {
             res.set_meshes(&self.render_state.device, &meshes);
         }
         self.status = format!(
-            "Expresión recibida: f(x,y,z) = {} (parser pendiente; mostrando esfera y cubo intersectados)",
-            self.expression
+            "Expresión: f(x,y,z) = {} | Método: {} (parser y motores pendientes)",
+            self.expression,
+            self.render_method.label()
         );
     }
 }
@@ -470,7 +580,31 @@ impl eframe::App for ImplicitApp {
                 if ui.button("Renderizar").clicked() {
                     self.render();
                 }
+
+                ui.separator();
+                ui.strong("Visualización");
+                ui.checkbox(&mut self.show_surface, "Mostrar gráfica de la función");
                 ui.checkbox(&mut self.show_grid, "Mostrar grilla XYZ");
+                ui.checkbox(&mut self.show_axis_numbers, "Mostrar números en ejes XYZ");
+                ui.checkbox(
+                    &mut self.show_subdivision,
+                    "Mostrar líneas de subdivisión del espacio",
+                );
+
+                ui.separator();
+                ui.strong("Método de renderizado");
+                for method in RenderMethod::ALL {
+                    if ui
+                        .radio_value(&mut self.render_method, method, method.label())
+                        .changed()
+                    {
+                        self.status = format!(
+                            "Método seleccionado: {} (integración pendiente en Hitos 3 y 4)",
+                            self.render_method.label()
+                        );
+                    }
+                }
+
                 ui.separator();
                 ui.label(&self.status);
                 ui.separator();
@@ -502,14 +636,21 @@ impl eframe::App for ImplicitApp {
                     .rect_filled(rect, 0.0, egui::Color32::from_gray(24));
 
                 let aspect = rect.width() / rect.height().max(1.0);
+                let view_proj = self.camera.view_proj(aspect);
                 let uniforms = self.camera.uniforms(aspect);
                 ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                     rect,
                     Viewport3dCallback {
                         uniforms,
+                        show_surface: self.show_surface,
                         show_grid: self.show_grid,
+                        show_subdivision: self.show_subdivision,
                     },
                 ));
+
+                if self.show_axis_numbers {
+                    paint_axis_labels(&ui.painter_at(rect), rect, view_proj);
+                }
             });
     }
 }
@@ -529,4 +670,41 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(ImplicitApp::new(cc)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_projects_to_viewport_center() {
+        let cam = OrbitCamera::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(300.0, 0.0), egui::vec2(800.0, 600.0));
+        let vp = cam.view_proj(rect.width() / rect.height());
+
+        let center = project_world_to_screen(Vec3::ZERO, vp, rect)
+            .expect("el origen debe ser visible en la cámara por defecto");
+        assert!((center.x - rect.center().x).abs() < 1e-3);
+        assert!((center.y - rect.center().y).abs() < 1e-3);
+    }
+
+    #[test]
+    fn point_behind_camera_returns_none() {
+        let cam = OrbitCamera::default();
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let vp = cam.view_proj(rect.width() / rect.height());
+        let behind = cam.eye() * 2.0;
+
+        assert!(project_world_to_screen(behind, vp, rect).is_none());
+    }
+
+    #[test]
+    fn render_methods_include_all_three_variants() {
+        assert_eq!(RenderMethod::ALL.len(), 3);
+        assert!(RenderMethod::Cfk.label().contains("CFK"));
+        assert!(RenderMethod::DualContouring
+            .label()
+            .contains("Dual Contouring"));
+        assert!(RenderMethod::Raymarching.label().contains("Raymarching"));
+    }
 }

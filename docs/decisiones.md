@@ -36,6 +36,27 @@ Aquí se registran las definiciones técnicas y acuerdos relevantes tomados en c
 - **Decisión:** Centralizar reglas en `AGENTS.md`, el estado del código en `docs/arquitectura.md`, las decisiones en `docs/decisiones.md`, los hitos en `HojadeRuta.md` y el protocolo de cierre de sesión en `.agents/skills/cierre-sesion/SKILL.md`.
 - **Motivo:** Garantizar que cualquier colaborador (y su instancia de Antigravity tras `git pull`) tenga contexto completo e inmediato.
 
+## DEC-007: Tres métodos seleccionables en la UI (CFK, Dual Contouring y Raymarching GPU)
+- **Fecha:** 2026-12-12.
+- **Contexto:** Al ampliar la UI del Hito 1 se necesita un selector con botones de radio para alternar entre el enfoque histórico de la tesis y los enfoques modernos.
+- **Decisión:** El selector ofrecerá tres opciones explícitas:
+  1. `CFK (Malla 90s)` — triangulación Coxeter-Freudenthal-Kuhn (por defecto como línea base histórica).
+  2. `Dual Contouring (Malla adaptativa)` — extracción adaptativa sobre octree con gradientes.
+  3. `Raymarching GPU` — renderizado directo sin malla en shader.
+- **Motivo:** Permitir comparar en una misma interfaz el método clásico de los años 90, la extracción moderna de mallas adaptativas y el renderizado directo por GPU. En el Hito 1 solo actualiza el estado de la UI; la implementación de cada motor se conectará en Hitos 3 y 4.
+
+## DEC-008: Etiquetas numéricas enteras en ejes XYZ mediante proyección 3D → 2D en `egui`
+- **Fecha:** 2026-12-12.
+- **Contexto:** Se requiere mostrar u ocultar las subdivisiones numéricas de los ejes X, Y, Z dentro del viewport 3D.
+- **Decisión:** Mostrar únicamente unidades enteras (`-5` a `5`, excluyendo el `0`) más las letras `X`, `Y`, `Z` en los extremos positivos de cada eje, proyectando sus coordenadas del mundo 3D al rectángulo del viewport mediante la matriz `view_proj` y dibujándolas con `egui::Painter` recortado al viewport.
+- **Motivo / Alternativas descartadas:** Se descartó generar geometría 3D de fuentes vectoriales o atlas de texturas en `wgpu` en esta etapa para mantener el renderizador simple y garantizar texto nítido independiente del zoom.
+
+## DEC-009: Vista previa de subdivisión espacial en 8 octantes para Hito 1
+- **Fecha:** 2026-12-12.
+- **Contexto:** Se agregó en `HojadeRuta.md` un control para mostrar/ocultar líneas de subdivisión del espacio 3D antes de implementar el octree adaptativo del Hito 3.
+- **Decisión:** Dibujar en Hito 1 una caja delimitadora en `[-1.8, 1.8]^3` subdividida en 8 octantes (27 segmentos: aristas externas más marcadas y subdivisiones internas más tenues) mediante `shapes::spatial_subdivision` usando el `line_pipeline` existente.
+- **Motivo:** Dar una referencia visual clara del particionado espacial que luego será reemplazada por las celdas adaptativas reales del octree en el Hito 3.
+
 ---
 
 ### Plantilla para nuevas decisiones
