@@ -19,6 +19,7 @@ struct Uniforms {
     view_proj: mat4x4<f32>,
     eye: vec4<f32>,
     light_dir: vec4<f32>,
+    grid_fade: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -85,8 +86,13 @@ fn vs_line(in: LineVsIn) -> LineVsOut {
 @fragment
 fn fs_line(in: LineVsOut) -> @location(0) vec4<f32> {
     let dist = length(in.world_pos);
-    let fade = 1.0 - smoothstep(3.5, 6.0, dist);
+    let fade = 1.0 - smoothstep(u.grid_fade.x, u.grid_fade.y, dist);
     return vec4<f32>(in.color.rgb, in.color.a * fade);
+}
+
+@fragment
+fn fs_line_solid(in: LineVsOut) -> @location(0) vec4<f32> {
+    return in.color;
 }
 "#;
 
@@ -99,6 +105,7 @@ struct Uniforms {
     view_proj: [[f32; 4]; 4],
     eye: [f32; 4],
     light_dir: [f32; 4],
+    grid_fade: [f32; 4],
 }
 
 struct GpuMesh {
@@ -116,6 +123,7 @@ struct GpuLines {
 struct Renderer3d {
     pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    solid_line_pipeline: wgpu::RenderPipeline,
     bind_group: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     meshes: Vec<GpuMesh>,
@@ -124,6 +132,54 @@ struct Renderer3d {
 }
 
 impl Renderer3d {
+    fn create_line_pipeline(
+        device: &wgpu::Device,
+        pipeline_layout: &wgpu::PipelineLayout,
+        shader: &wgpu::ShaderModule,
+        target_format: wgpu::TextureFormat,
+        label: &str,
+        fragment_entry: &str,
+    ) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: "vs_line",
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<LineVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &LINE_VERTEX_ATTRS,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: fragment_entry,
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        })
+    }
+
     fn new(
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
@@ -209,44 +265,22 @@ impl Renderer3d {
             cache: None,
         });
 
-        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("implicit_viewer_line_pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: "vs_line",
-                compilation_options: Default::default(),
-                buffers: &[wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<LineVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &LINE_VERTEX_ATTRS,
-                }],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: "fs_line",
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::LineList,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: false,
-                depth_compare: wgpu::CompareFunction::Less,
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
+        let line_pipeline = Self::create_line_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            target_format,
+            "implicit_viewer_line_pipeline",
+            "fs_line",
+        );
+        let solid_line_pipeline = Self::create_line_pipeline(
+            device,
+            &pipeline_layout,
+            &shader,
+            target_format,
+            "implicit_viewer_solid_line_pipeline",
+            "fs_line_solid",
+        );
 
         let gpu_meshes = meshes
             .iter()
@@ -258,6 +292,7 @@ impl Renderer3d {
         Self {
             pipeline,
             line_pipeline,
+            solid_line_pipeline,
             bind_group,
             uniform_buffer,
             meshes: gpu_meshes,
@@ -301,6 +336,14 @@ impl Renderer3d {
             .iter()
             .map(|mesh| Self::upload_mesh(device, mesh))
             .collect();
+    }
+
+    fn set_grid(&mut self, device: &wgpu::Device, grid: &CpuLines) {
+        self.grid = Self::upload_lines(device, grid);
+    }
+
+    fn set_subdivision(&mut self, device: &wgpu::Device, subdivision: &CpuLines) {
+        self.subdivision = Self::upload_lines(device, subdivision);
     }
 }
 
@@ -346,12 +389,12 @@ impl CallbackTrait for Viewport3dCallback {
                 }
             }
 
-            for (lines, visible) in [
-                (&res.grid, self.show_grid),
-                (&res.subdivision, self.show_subdivision),
+            for (lines, line_pipeline, visible) in [
+                (&res.grid, &res.line_pipeline, self.show_grid),
+                (&res.subdivision, &res.solid_line_pipeline, self.show_subdivision),
             ] {
                 if visible && lines.vertex_count > 0 {
-                    render_pass.set_pipeline(&res.line_pipeline);
+                    render_pass.set_pipeline(line_pipeline);
                     render_pass.set_bind_group(0, &res.bind_group, &[]);
                     render_pass.set_vertex_buffer(0, lines.vertex_buffer.slice(..));
                     render_pass.draw(0..lines.vertex_count, 0..1);
@@ -392,19 +435,94 @@ impl OrbitCamera {
     fn view_proj(&self, aspect: f32) -> Mat4 {
         let eye = self.eye();
         let view = Mat4::look_at_rh(eye, self.target, Vec3::Y);
-        let proj = Mat4::perspective_rh(45f32.to_radians(), aspect, 0.1, 100.0);
+        let near = (self.distance * 0.01).clamp(0.0005, 0.1);
+        let far = (self.distance * 25.0).max(100.0);
+        let proj = Mat4::perspective_rh(45f32.to_radians(), aspect, near, far);
         proj * view
     }
 
-    fn uniforms(&self, aspect: f32) -> Uniforms {
+    fn uniforms(&self, aspect: f32, grid_half: f32) -> Uniforms {
         let eye = self.eye();
         let light = Vec3::new(1.0, 1.5, 1.0).normalize();
         Uniforms {
             view_proj: self.view_proj(aspect).to_cols_array_2d(),
             eye: [eye.x, eye.y, eye.z, 1.0],
             light_dir: [light.x, light.y, light.z, 0.0],
+            grid_fade: [grid_half * 0.65, grid_half, 0.0, 0.0],
         }
     }
+}
+
+/// Escala adaptativa de los ejes y la grilla según la distancia de cámara (Hito 1.2).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AxisScale {
+    /// Semirrango de las etiquetas numéricas (`[-extent, extent]`).
+    extent: f32,
+    /// Paso entre etiquetas sucesivas.
+    step: f32,
+    /// Semirrango de la grilla XYZ (`grid_half > extent`).
+    grid_half: f32,
+    /// Semirrango de la caja de subdivisión en 8 octantes (`[-subdivision_half, subdivision_half]^3`).
+    subdivision_half: f32,
+    /// Cantidad de subdivisiones por semieje (`extent / step`).
+    ticks_per_side: i32,
+    /// Decimales máximos al formatear etiquetas (`0` para enteros).
+    decimals: usize,
+}
+
+impl AxisScale {
+    fn from_camera_distance(distance: f32) -> Self {
+        let visible_half = distance * (22.5_f32.to_radians()).tan();
+        if visible_half <= 1.0 {
+            let exp = visible_half.max(1e-5).log2().ceil().min(0.0) as i32;
+            let extent = 2.0_f32.powi(exp);
+            Self {
+                extent,
+                step: extent * 0.5,
+                grid_half: extent * 1.25,
+                subdivision_half: extent,
+                ticks_per_side: 2,
+                decimals: (-exp + 1) as usize,
+            }
+        } else if visible_half <= 5.0 {
+            Self {
+                extent: 5.0,
+                step: 1.0,
+                grid_half: 6.0,
+                subdivision_half: 2.0,
+                ticks_per_side: 5,
+                decimals: 0,
+            }
+        } else {
+            let exp = (visible_half / 5.0).log2().ceil().max(1.0) as i32;
+            let factor = 2.0_f32.powi(exp);
+            Self {
+                extent: 5.0 * factor,
+                step: factor,
+                grid_half: 6.0 * factor,
+                subdivision_half: 2.0 * factor,
+                ticks_per_side: 5,
+                decimals: 0,
+            }
+        }
+    }
+}
+
+/// Formatea un valor numérico sobre un eje sin ceros superfluos ni ruido flotante.
+fn format_axis_value(val: f64, decimals: usize) -> String {
+    if val.abs() < 1e-12 {
+        return "0".to_owned();
+    }
+    if decimals == 0 {
+        return format!("{}", val.round() as i64);
+    }
+    let mut s = format!("{:.*}", decimals, val);
+    if decimals >= 2 {
+        while s.ends_with('0') && !s.ends_with(".0") {
+            s.pop();
+        }
+    }
+    s
 }
 
 /// Proyecta un punto 3D del espacio mundo a coordenadas 2D dentro de `rect`.
@@ -424,39 +542,57 @@ fn project_world_to_screen(world: Vec3, view_proj: Mat4, rect: egui::Rect) -> Op
     rect.contains(pos).then_some(pos)
 }
 
-/// Dibuja las unidades enteras (-5..=5, sin 0) y las letras X, Y, Z sobre el viewport 3D.
-fn paint_axis_labels(painter: &egui::Painter, rect: egui::Rect, view_proj: Mat4) {
+/// Dibuja las etiquetas numéricas adaptativas (incluyendo el 0 en el origen) y X, Y, Z.
+fn paint_axis_labels(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    view_proj: Mat4,
+    scale: AxisScale,
+) {
     const AXES: [(Vec3, &str, [u8; 3]); 3] = [
         (Vec3::X, "X", [235, 95, 95]),
         (Vec3::Y, "Y", [95, 220, 120]),
         (Vec3::Z, "Z", [105, 160, 245]),
     ];
-    const MAX_UNIT: i32 = 5;
+
+    if let Some(origin_pos) = project_world_to_screen(Vec3::ZERO, view_proj, rect) {
+        painter.text(
+            origin_pos + egui::vec2(0.0, 6.0),
+            egui::Align2::CENTER_TOP,
+            "0",
+            egui::FontId::monospace(11.0),
+            egui::Color32::from_rgba_unmultiplied(210, 210, 210, 185),
+        );
+    }
+
+    let letter_offset = scale.extent + (scale.grid_half - scale.extent) * 0.6;
 
     for (dir, axis_name, [r, g, b]) in AXES {
-        for unit in -MAX_UNIT..=MAX_UNIT {
-            if unit == 0 {
+        for i in -scale.ticks_per_side..=scale.ticks_per_side {
+            if i == 0 {
                 continue;
             }
-            let world = dir * unit as f32;
+            let val = i as f64 * scale.step as f64;
+            let world = dir * val as f32;
             if let Some(pos) = project_world_to_screen(world, view_proj, rect) {
-                let dist_fade = 1.0 - ((unit.abs() as f32 - 3.5) / 2.5).clamp(0.0, 1.0);
-                let alpha = if unit > 0 {
-                    (130.0 + 95.0 * dist_fade) as u8
+                let norm = i.abs() as f32 / scale.ticks_per_side as f32;
+                let dist_fade = 1.0 - ((norm - 0.65) / 0.35).clamp(0.0, 1.0);
+                let alpha = if i > 0 {
+                    (145.0 + 85.0 * dist_fade) as u8
                 } else {
-                    (75.0 + 70.0 * dist_fade) as u8
+                    (85.0 + 65.0 * dist_fade) as u8
                 };
                 painter.text(
                     pos + egui::vec2(0.0, -5.0),
                     egui::Align2::CENTER_BOTTOM,
-                    unit.to_string(),
+                    format_axis_value(val, scale.decimals),
                     egui::FontId::monospace(11.0),
                     egui::Color32::from_rgba_unmultiplied(r, g, b, alpha),
                 );
             }
         }
 
-        if let Some(pos) = project_world_to_screen(dir * 5.6, view_proj, rect) {
+        if let Some(pos) = project_world_to_screen(dir * letter_offset, view_proj, rect) {
             painter.text(
                 pos,
                 egui::Align2::CENTER_CENTER,
@@ -499,6 +635,7 @@ struct ImplicitApp {
     show_subdivision: bool,
     render_method: RenderMethod,
     camera: OrbitCamera,
+    last_grid_scale: (f32, f32),
     render_state: egui_wgpu::RenderState,
 }
 
@@ -519,8 +656,10 @@ impl ImplicitApp {
             .expect("Se requiere el backend wgpu (NativeOptions::renderer = Wgpu)");
 
         let meshes = build_scene_meshes();
-        let grid = shapes::xyz_grid(6.0, 0.5);
-        let subdivision = shapes::spatial_subdivision(1.8);
+        let camera = OrbitCamera::default();
+        let axis_scale = AxisScale::from_camera_distance(camera.distance);
+        let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
+        let subdivision = shapes::spatial_subdivision(axis_scale.subdivision_half);
         let renderer = Renderer3d::new(
             &render_state.device,
             render_state.target_format,
@@ -542,7 +681,8 @@ impl ImplicitApp {
             show_axis_numbers: true,
             show_subdivision: true,
             render_method: RenderMethod::Cfk,
-            camera: OrbitCamera::default(),
+            camera,
+            last_grid_scale: (axis_scale.grid_half, axis_scale.step),
             render_state,
         }
     }
@@ -590,6 +730,13 @@ impl eframe::App for ImplicitApp {
                     &mut self.show_subdivision,
                     "Mostrar líneas de subdivisión del espacio",
                 );
+                let panel_scale = AxisScale::from_camera_distance(self.camera.distance);
+                ui.small(format!(
+                    "Escala ejes: [-{0} .. {0}] (paso {1}) | Subdivisión: [-{2} .. {2}]³",
+                    format_axis_value(panel_scale.extent as f64, panel_scale.decimals),
+                    format_axis_value(panel_scale.step as f64, panel_scale.decimals),
+                    format_axis_value(panel_scale.subdivision_half as f64, panel_scale.decimals),
+                ));
 
                 ui.separator();
                 ui.strong("Método de renderizado");
@@ -627,8 +774,22 @@ impl eframe::App for ImplicitApp {
                     let scroll = ui.input(|i| i.raw_scroll_delta.y);
                     if scroll != 0.0 {
                         self.camera.distance =
-                            (self.camera.distance * (-scroll * 0.002).exp()).clamp(0.5, 50.0);
+                            (self.camera.distance * (-scroll * 0.002).exp()).clamp(0.02, 500.0);
                     }
+                }
+
+                // Actualizar grilla y subdivisión cuando cambia el nivel de escala por zoom
+                let axis_scale = AxisScale::from_camera_distance(self.camera.distance);
+                let scale_key = (axis_scale.grid_half, axis_scale.step);
+                if scale_key != self.last_grid_scale {
+                    let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
+                    let subdivision = shapes::spatial_subdivision(axis_scale.subdivision_half);
+                    let mut renderer = self.render_state.renderer.write();
+                    if let Some(res) = renderer.callback_resources.get_mut::<Renderer3d>() {
+                        res.set_grid(&self.render_state.device, &grid);
+                        res.set_subdivision(&self.render_state.device, &subdivision);
+                    }
+                    self.last_grid_scale = scale_key;
                 }
 
                 // Fondo + callback 3D
@@ -637,7 +798,7 @@ impl eframe::App for ImplicitApp {
 
                 let aspect = rect.width() / rect.height().max(1.0);
                 let view_proj = self.camera.view_proj(aspect);
-                let uniforms = self.camera.uniforms(aspect);
+                let uniforms = self.camera.uniforms(aspect, axis_scale.grid_half);
                 ui.painter().add(egui_wgpu::Callback::new_paint_callback(
                     rect,
                     Viewport3dCallback {
@@ -649,7 +810,7 @@ impl eframe::App for ImplicitApp {
                 ));
 
                 if self.show_axis_numbers {
-                    paint_axis_labels(&ui.painter_at(rect), rect, view_proj);
+                    paint_axis_labels(&ui.painter_at(rect), rect, view_proj, axis_scale);
                 }
             });
     }
@@ -706,5 +867,62 @@ mod tests {
             .label()
             .contains("Dual Contouring"));
         assert!(RenderMethod::Raymarching.label().contains("Raymarching"));
+    }
+
+    #[test]
+    fn axis_scale_splits_in_two_on_zoom_in_and_doubles_on_zoom_out() {
+        let tan_half_fov = (22.5_f32.to_radians()).tan();
+
+        // Base [-5..5] con paso 1 y subdivisión [-2..2]^3
+        let base = AxisScale::from_camera_distance(4.0);
+        assert_eq!(
+            (base.extent, base.step, base.subdivision_half, base.decimals),
+            (5.0, 1.0, 2.0, 0)
+        );
+
+        // Zoom-in dentro de [-1..1] -> [-1.0, -0.5, 0, 0.5, 1.0] y subdivisión [-1..1]^3
+        let z1 = AxisScale::from_camera_distance(0.9 / tan_half_fov);
+        assert_eq!(
+            (z1.extent, z1.step, z1.subdivision_half, z1.decimals),
+            (1.0, 0.5, 1.0, 1)
+        );
+
+        // Zoom-in dentro de [-0.5..0.5] -> paso 0.25 y subdivisión [-0.5..0.5]^3
+        let z2 = AxisScale::from_camera_distance(0.45 / tan_half_fov);
+        assert_eq!(
+            (z2.extent, z2.step, z2.subdivision_half, z2.decimals),
+            (0.5, 0.25, 0.5, 2)
+        );
+
+        // Zoom-in dentro de [-0.25..0.25] -> paso 0.125 y subdivisión [-0.25..0.25]^3
+        let z3 = AxisScale::from_camera_distance(0.20 / tan_half_fov);
+        assert_eq!(
+            (z3.extent, z3.step, z3.subdivision_half, z3.decimals),
+            (0.25, 0.125, 0.25, 3)
+        );
+
+        // Zoom-out más allá de [-5..5] -> [-10..10] paso 2 (subdivisión [-4..4]^3), luego [-20..20] paso 4 (subdivisión [-8..8]^3)
+        let out1 = AxisScale::from_camera_distance(6.0 / tan_half_fov);
+        assert_eq!(
+            (out1.extent, out1.step, out1.subdivision_half, out1.decimals),
+            (10.0, 2.0, 4.0, 0)
+        );
+
+        let out2 = AxisScale::from_camera_distance(12.0 / tan_half_fov);
+        assert_eq!(
+            (out2.extent, out2.step, out2.subdivision_half, out2.decimals),
+            (20.0, 4.0, 8.0, 0)
+        );
+    }
+
+    #[test]
+    fn format_axis_value_handles_integers_and_dyadic_fractions() {
+        assert_eq!(format_axis_value(0.0, 1), "0");
+        assert_eq!(format_axis_value(-5.0, 0), "-5");
+        assert_eq!(format_axis_value(-1.0, 1), "-1.0");
+        assert_eq!(format_axis_value(0.5, 1), "0.5");
+        assert_eq!(format_axis_value(-0.5, 2), "-0.5");
+        assert_eq!(format_axis_value(0.25, 2), "0.25");
+        assert_eq!(format_axis_value(-0.125, 3), "-0.125");
     }
 }
