@@ -69,6 +69,26 @@ Aquí se registran las definiciones técnicas y acuerdos relevantes tomados en c
   - Regenerar la grilla `xyz_grid` y la subdivisión `spatial_subdivision` únicamente cuando cambia el nivel de escala y parametrizar `grid_fade` en `Uniforms` para que `fs_line` acompañe la escala actual.
 - **Motivo:** Mantener coherencia visual entre grilla, caja de subdivisión en 8 octantes, etiquetas numéricas (incluido el `0` en el origen) y profundidad de cámara sin realocar buffers GPU en cada frame.
 
+## DEC-011: Cubicación 4×4×4 alineada a ejes y visualización de simplexos CFK (Hito 1.3)
+- **Fecha:** 2026-12-27.
+- **Contexto:** Se pidió alinear la subdivisión espacial con las subdivisiones de los ejes coordenados, distinguir visualmente los simplexos (tetraedros) del modo **CFK** frente a la cubicación y simplificar la escena de prueba a solo la esfera.
+- **Decisión:**
+  - Usar un sub-cubo centrado `[-2*step, 2*step]^3` dividido por `step` (`4×4×4 = 64` celdas cúbicas), de modo que sus líneas coincidan siempre con las etiquetas `{-2*step, -step, 0, +step, +2*step}` en todos los niveles de zoom.
+  - Dibujar la cubicación en **ámbar** (`75` segmentos) y, únicamente cuando esté activo `RenderMethod::Cfk`, dibujar en **cian/celeste** las diagonales de caras deduplicadas (`240` segmentos) y las diagonales principales `(0,0,0)→(1,1,1)` (`64` segmentos) correspondientes a la triangulación de 6 tetraedros de Coxeter-Freudenthal-Kuhn.
+  - Dejar únicamente la esfera unitaria en `build_scene_meshes()` (manteniendo `shapes/cube.rs` para pruebas unitarias).
+- **Motivo:** Evitar saturación visual de un volumen `10×10×10` completo, mostrar con claridad la diferencia geométrica entre celdas cúbicas y simplexos CFK, y evitar que un cubo sólido tape la estructura espacial.
+
+## DEC-012: Modularización de métodos de renderizado en `src/methods/` y octree base de Dual Contouring (Hitos 1.4 y 1.5)
+- **Fecha:** 2026-12-27.
+- **Contexto:** Al iniciar el trabajo hacia Dual Contouring y agregar el control específico de simplexos bajo CFK, mantener toda la lógica espacial en `shapes/subdivision.rs` y `main.rs` mezclaba conceptos de distintos algoritmos.
+- **Decisión:**
+  - Mover todo lo relacionado con métodos de renderizado a `gsima2/src/methods/`:
+    - `mod.rs`: `RenderMethod`, dispatcher `spatial_subdivision(...)` y `push_wire_box`.
+    - `cfk.rs`: cubicación uniforme y simplexos CFK (controlados en la UI por el checkbox `"Mostrar simplexos (tetraedros)"` habilitado solo cuando está activo `RenderMethod::Cfk`).
+    - `dual_contouring.rs`: octree recursivo adaptativo (`OctreeCell`, `collect_octree_cells`) con profundidad `1..=3` que refina las celdas que intersectan la superficie de referencia (`r = 0.5 * bound`, coincidente con la esfera unitaria `r = 1.0` en escala base) y dibuja marcadores en el centro de las hojas refinadas como adelanto de los vértices duales QEF.
+    - `raymarching.rs`: caja delimitadora del dominio de raymarching.
+- **Motivo:** Dejar separadas las implementaciones de cada método desde el Hito 1 para que los Hitos 3 y 4 agreguen la extracción de malla y shaders sin acoplar CFK, Dual Contouring y Raymarching.
+
 ---
 
 ### Plantilla para nuevas decisiones

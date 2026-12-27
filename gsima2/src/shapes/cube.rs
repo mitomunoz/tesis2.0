@@ -1,8 +1,10 @@
 use crate::mesh::{CpuMesh, Vertex};
 
+#[allow(dead_code)]
 const DEFAULT_CUBE_COLOR: [f32; 3] = [0.92, 0.45, 0.25];
 
 /// Cubo centrado en el origen con normales por cara para sombreado plano.
+#[allow(dead_code)]
 pub fn cube(size: f32) -> CpuMesh {
     let h = size * 0.5;
 

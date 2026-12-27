@@ -1,4 +1,5 @@
 mod mesh;
+mod methods;
 mod shapes;
 
 use bytemuck::{Pod, Zeroable};
@@ -8,6 +9,7 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3};
 
 use mesh::{CpuLines, CpuMesh, LineVertex, Vertex, LINE_VERTEX_ATTRS, VERTEX_ATTRS};
+use methods::RenderMethod;
 
 // ---------------------------------------------------------------------------
 // Shader (WGSL): iluminación Blinn-Phong con una luz direccional fija.
@@ -607,25 +609,6 @@ fn paint_axis_labels(
 // ---------------------------------------------------------------------------
 // Aplicación
 // ---------------------------------------------------------------------------
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RenderMethod {
-    Cfk,
-    DualContouring,
-    Raymarching,
-}
-
-impl RenderMethod {
-    const ALL: [Self; 3] = [Self::Cfk, Self::DualContouring, Self::Raymarching];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Cfk => "CFK (Malla 90s)",
-            Self::DualContouring => "Dual Contouring (Malla adaptativa)",
-            Self::Raymarching => "Raymarching GPU",
-        }
-    }
-}
-
 struct ImplicitApp {
     expression: String,
     status: String,
@@ -633,19 +616,17 @@ struct ImplicitApp {
     show_grid: bool,
     show_axis_numbers: bool,
     show_subdivision: bool,
+    show_cfk_simplices: bool,
     render_method: RenderMethod,
     camera: OrbitCamera,
     last_grid_scale: (f32, f32),
+    last_subdivision_state: (f32, f32, RenderMethod, bool),
     render_state: egui_wgpu::RenderState,
 }
 
-/// Construye las figuras de la escena centradas en el origen para que el cubo
-/// y la esfera se intersecten entre sí.
+/// Construye la esfera de ejemplo centrada en el origen.
 fn build_scene_meshes() -> Vec<CpuMesh> {
-    vec![
-        shapes::uv_sphere(1.0, 48, 96).with_color([0.25, 0.55, 0.95]),
-        shapes::cube(1.6).with_color([0.92, 0.45, 0.25]),
-    ]
+    vec![shapes::uv_sphere(1.0, 48, 96).with_color([0.25, 0.55, 0.95])]
 }
 
 impl ImplicitApp {
@@ -658,8 +639,15 @@ impl ImplicitApp {
         let meshes = build_scene_meshes();
         let camera = OrbitCamera::default();
         let axis_scale = AxisScale::from_camera_distance(camera.distance);
+        let render_method = RenderMethod::Cfk;
+        let show_cfk_simplices = true;
         let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
-        let subdivision = shapes::spatial_subdivision(axis_scale.subdivision_half);
+        let subdivision = methods::spatial_subdivision(
+            render_method,
+            axis_scale.subdivision_half,
+            axis_scale.step,
+            show_cfk_simplices,
+        );
         let renderer = Renderer3d::new(
             &render_state.device,
             render_state.target_format,
@@ -675,14 +663,21 @@ impl ImplicitApp {
 
         Self {
             expression: "x^2 + y^2 + z^2 - 1".to_owned(),
-            status: "Listo. Escena de ejemplo: esfera y cubo intersectados.".to_owned(),
+            status: "Listo. Escena de ejemplo: esfera.".to_owned(),
             show_surface: true,
             show_grid: true,
             show_axis_numbers: true,
             show_subdivision: true,
-            render_method: RenderMethod::Cfk,
+            show_cfk_simplices,
+            render_method,
             camera,
             last_grid_scale: (axis_scale.grid_half, axis_scale.step),
+            last_subdivision_state: (
+                axis_scale.subdivision_half,
+                axis_scale.step,
+                render_method,
+                show_cfk_simplices,
+            ),
             render_state,
         }
     }
@@ -750,6 +745,17 @@ impl eframe::App for ImplicitApp {
                             self.render_method.label()
                         );
                     }
+                    if method == RenderMethod::Cfk {
+                        ui.indent("cfk_simplices_option", |ui| {
+                            ui.add_enabled(
+                                self.render_method == RenderMethod::Cfk,
+                                egui::Checkbox::new(
+                                    &mut self.show_cfk_simplices,
+                                    "Mostrar simplexos (tetraedros)",
+                                ),
+                            );
+                        });
+                    }
                 }
 
                 ui.separator();
@@ -778,18 +784,34 @@ impl eframe::App for ImplicitApp {
                     }
                 }
 
-                // Actualizar grilla y subdivisión cuando cambia el nivel de escala por zoom
+                // Actualizar grilla y subdivisión cuando cambia la escala o el método
                 let axis_scale = AxisScale::from_camera_distance(self.camera.distance);
-                let scale_key = (axis_scale.grid_half, axis_scale.step);
-                if scale_key != self.last_grid_scale {
-                    let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
-                    let subdivision = shapes::spatial_subdivision(axis_scale.subdivision_half);
+                let grid_key = (axis_scale.grid_half, axis_scale.step);
+                let sub_key = (
+                    axis_scale.subdivision_half,
+                    axis_scale.step,
+                    self.render_method,
+                    self.show_cfk_simplices,
+                );
+                if grid_key != self.last_grid_scale || sub_key != self.last_subdivision_state {
                     let mut renderer = self.render_state.renderer.write();
                     if let Some(res) = renderer.callback_resources.get_mut::<Renderer3d>() {
-                        res.set_grid(&self.render_state.device, &grid);
-                        res.set_subdivision(&self.render_state.device, &subdivision);
+                        if grid_key != self.last_grid_scale {
+                            let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
+                            res.set_grid(&self.render_state.device, &grid);
+                            self.last_grid_scale = grid_key;
+                        }
+                        if sub_key != self.last_subdivision_state {
+                            let subdivision = methods::spatial_subdivision(
+                                self.render_method,
+                                axis_scale.subdivision_half,
+                                axis_scale.step,
+                                self.show_cfk_simplices,
+                            );
+                            res.set_subdivision(&self.render_state.device, &subdivision);
+                            self.last_subdivision_state = sub_key;
+                        }
                     }
-                    self.last_grid_scale = scale_key;
                 }
 
                 // Fondo + callback 3D
@@ -857,16 +879,6 @@ mod tests {
         let behind = cam.eye() * 2.0;
 
         assert!(project_world_to_screen(behind, vp, rect).is_none());
-    }
-
-    #[test]
-    fn render_methods_include_all_three_variants() {
-        assert_eq!(RenderMethod::ALL.len(), 3);
-        assert!(RenderMethod::Cfk.label().contains("CFK"));
-        assert!(RenderMethod::DualContouring
-            .label()
-            .contains("Dual Contouring"));
-        assert!(RenderMethod::Raymarching.label().contains("Raymarching"));
     }
 
     #[test]
