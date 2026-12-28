@@ -20,6 +20,7 @@ Para evitar que el uso de agentes falle en la generación de toda la aplicación
      - `methods/cfk.rs`: todo lo asociado a CFK (cubicación `4×4×4` y simplexos).
      - `methods/dual_contouring.rs`: subdivisión espacial adaptativa por octree recursivo (profundidad 1..3 refinando sobre la superficie `r = 0.5 * bound` con marcadores de vértices duales potenciales en las hojas).
      - `methods/raymarching.rs`: volumen delimitador del dominio de evaluación para GPU Raymarching.
+   - Ampliación Hito 1.6 **[EN PROGRESO]** : Con el fin de validar que las grillas de los métodos de renderizado funcionan correctamente (envolviendo la figura como en el caso de Dual Contouring), se agrega a opción de escoger entre 2 primitvas de figuras (la esfera y un tetraedro). Generar el código del tetraedro en el modulo correspodiente (shapes).
 
 2. Hito 2: El Parser y el Evaluador de f(x,y,z). **[PENDIENTE]**
    - Objetivo: Crear un módulo aislado (parser.rs) con pruebas unitarias (cargo test) que reciba un String como "x^2 + y^2 + z^2 - 1" y devuelva el valor escalar y el gradiente ∇ f (usando diferenciación automática con números duales).
