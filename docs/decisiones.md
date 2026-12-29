@@ -85,9 +85,17 @@ Aquí se registran las definiciones técnicas y acuerdos relevantes tomados en c
   - Mover todo lo relacionado con métodos de renderizado a `gsima2/src/methods/`:
     - `mod.rs`: `RenderMethod`, dispatcher `spatial_subdivision(...)` y `push_wire_box`.
     - `cfk.rs`: cubicación uniforme y simplexos CFK (controlados en la UI por el checkbox `"Mostrar simplexos (tetraedros)"` habilitado solo cuando está activo `RenderMethod::Cfk`).
-    - `dual_contouring.rs`: octree recursivo adaptativo (`OctreeCell`, `collect_octree_cells`) con profundidad `1..=3` que refina las celdas que intersectan la superficie de referencia (`r = 0.5 * bound`, coincidente con la esfera unitaria `r = 1.0` en escala base) y dibuja marcadores en el centro de las hojas refinadas como adelanto de los vértices duales QEF.
+    - `dual_contouring.rs`: octree recursivo adaptativo (`OctreeCell`, `collect_octree_cells`) con profundidad `1..=3` que refina las celdas que intersectan la superficie activa (`Sphere` o `Tetrahedron` de radio `1.0`) y dibuja marcadores en el centro de las hojas refinadas como adelanto de los vértices duales QEF.
     - `raymarching.rs`: caja delimitadora del dominio de raymarching.
 - **Motivo:** Dejar separadas las implementaciones de cada método desde el Hito 1 para que los Hitos 3 y 4 agreguen la extracción de malla y shaders sin acoplar CFK, Dual Contouring y Raymarching.
+
+## DEC-013: Selector de primitivas (Esfera / Tetraedro) y validación por aritmética de intervalos en el octree (Hito 1.6)
+- **Fecha:** 2026-12-28.
+- **Contexto:** Para validar visualmente que el octree de Dual Contouring envuelve distintas geometrías y no solo una esfera fija, se necesitaba alternar entre dos primitivas: esfera y tetraedro regular.
+- **Decisión:**
+  - Implementar `tetrahedron(radius)` en `gsima2/src/shapes/tetrahedron.rs` (4 caras triangulares con normales salientes `TETRA_FACE_NORMALS` y vértices a radio `1.0`) y `TestPrimitive` (`Sphere`, `Tetrahedron`) en `shapes/mod.rs`.
+  - Evaluar la intersección del octree con el tetraedro mediante aritmética de intervalos sobre los 4 semiespacios `max_k(n_k · p - R/3) = 0` combinada con descarte rápido por esfera circunscrita (`min_dist_sq <= R^2`) para eliminar falsos positivos en esquinas lejanas.
+- **Motivo:** Validar con geometría plana y aristas agudas el refinamiento adaptativo del octree usando el mismo principio de aritmética de intervalos que se generalizará en los Hitos 2 y 3.
 
 ---
 

@@ -25,9 +25,10 @@ gsima2/
     │   ├── dual_contouring.rs # Octree adaptativo recursivo y marcadores de vértices duales
     │   └── raymarching.rs     # Dominio delimitador para GPU Raymarching
     └── shapes/
-        ├── mod.rs             # Re-exportaciones y tests unitarios de geometría
+        ├── mod.rs             # Enum TestPrimitive, re-exportaciones y tests unitarios
         ├── cube.rs            # Generador de cubo de prueba
         ├── sphere.rs          # Generador de esfera UV de prueba
+        ├── tetrahedron.rs     # Generador de tetraedro regular de prueba
         └── grid.rs            # Generador de grilla XYZ
 ```
 
@@ -38,15 +39,17 @@ gsima2/
 - `LineVertex` (`position` `[f32; 3]`, `color` `[f32; 4]`) + `LINE_VERTEX_ATTRS` y `CpuLines`.
 
 ### `src/shapes/`
+- `TestPrimitive`: enum (`Sphere`, `Tetrahedron`) para alternar la figura de prueba en la UI y en la envolvente de Dual Contouring.
 - `uv_sphere(radius, stacks, slices)`: malla de esfera de prueba.
+- `tetrahedron(radius)` y `TETRA_FACE_NORMALS`: tetraedro regular centrado en el origen (12 vértices, 12 índices) con sombreado plano y normales unitarias salientes.
 - `cube(size)`: malla de cubo de prueba (24 vértices, 36 índices; conservada para pruebas).
 - `xyz_grid(half_extent, major_step)`: grilla de referencia espacial en líneas (con líneas menores a `major_step * 0.5` y marcas en Y cada `major_step`).
-- `shapes::tests`: verifica índices válidos, intersección esfera-cubo en el origen y cantidad par de vértices en `xyz_grid`.
+- `shapes::tests`: verifica índices válidos, intersección esfera-cubo en el origen, propiedades métricas/normales del tetraedro y cantidad par de vértices en `xyz_grid`.
 
 ### `src/methods/`
-- `mod.rs`: define `RenderMethod` (`Cfk`, `DualContouring`, `Raymarching`), despacha `spatial_subdivision(...)` por método y provee `push_wire_box` (con test unitario de variantes).
+- `mod.rs`: define `RenderMethod` (`Cfk`, `DualContouring`, `Raymarching`), despacha `spatial_subdivision(...)` por método y primitiva activa, y provee `push_wire_box` (con test unitario de variantes).
 - `cfk.rs`: genera la cubicación `4×4×4` en ámbar y, opcionalmente, los simplexos CFK en cian/celeste (con test de conteo de segmentos y distinción de color).
-- `dual_contouring.rs`: construye un octree recursivo adaptativo (`OctreeCell`, `collect_octree_cells`) hasta profundidad 3 refinando celdas sobre `r = 0.5 * bound` y marcando centros de hojas refinadas (con test unitario).
+- `dual_contouring.rs`: construye un octree recursivo adaptativo (`OctreeCell`, `collect_octree_cells`) hasta profundidad 3 refinando las celdas que intersectan la primitiva activa (`box_intersects_sphere` o `box_intersects_tetrahedron` por aritmética de intervalos) y marcando centros de hojas refinadas (con tests unitarios).
 - `raymarching.rs`: dibuja la caja delimitadora de 12 aristas del dominio (con test unitario).
 
 ### `src/main.rs`
@@ -64,10 +67,10 @@ gsima2/
   - `AxisScale::from_camera_distance` y `format_axis_value`: calculan escala base `[-5..5]` (`subdivision_half = 2`), subdivisión diádica en zoom-in (`[-1..1]`, `[-0.5..0.5]`, `[-0.25..0.25]`, ... con `subdivision_half = extent`) y duplicación en zoom-out (`[-10..10]` / `4`, `[-20..20]` / `8`, ...).
   - `project_world_to_screen` y `paint_axis_labels`: proyectan el `0` en el origen, las subdivisiones adaptativas y letras `X`, `Y`, `Z` en los semiejes positivos sobre el `Painter` recortado al viewport 3D.
 - **`ImplicitApp` (`eframe::App`):**
-  - Panel lateral izquierdo (`"controls"`): campo de texto `f(x, y, z) = 0` (por defecto `"x^2 + y^2 + z^2 - 1"`), botón `"Renderizar"`, checkboxes (`show_surface`, `show_grid`, `show_axis_numbers`, `show_subdivision`), indicador de escala actual de ejes y subdivisión, selector de método de renderizado (`methods::RenderMethod`) con checkbox indentado `show_cfk_simplices` habilitado únicamente cuando el método es `CFK`, texto de estado y ayuda de controles.
-  - Panel central 3D: integra `Viewport3dCallback` (`egui_wgpu::CallbackTrait`, controla dibujo de superficie, grilla y subdivisión espacial), captura arrastre primario (rotar) y rueda del ratón (zoom), actualiza la grilla y la subdivisión en GPU cuando cambia `AxisScale`, el método activo o `show_cfk_simplices`, y superpone las etiquetas de los ejes cuando `show_axis_numbers` está activo.
+  - Panel lateral izquierdo (`"controls"`): campo de texto `f(x, y, z) = 0` (por defecto `"x^2 + y^2 + z^2 - 1"`), botón `"Renderizar"`, selector de `"Figura de prueba"` (`shapes::TestPrimitive`: `Esfera` / `Tetraedro`), checkboxes (`show_surface`, `show_grid`, `show_axis_numbers`, `show_subdivision`), indicador de escala actual de ejes y subdivisión, selector de método de renderizado (`methods::RenderMethod`) con checkbox indentado `show_cfk_simplices` habilitado únicamente cuando el método es `CFK`, texto de estado y ayuda de controles.
+  - Panel central 3D: integra `Viewport3dCallback` (`egui_wgpu::CallbackTrait`, controla dibujo de superficie, grilla y subdivisión espacial), captura arrastre primario (rotar) y rueda del ratón (zoom), actualiza la grilla y la subdivisión en GPU cuando cambia `AxisScale`, el método activo, la primitiva o `show_cfk_simplices`, y superpone las etiquetas de los ejes cuando `show_axis_numbers` está activo.
   - Pruebas unitarias en `tests` de `main.rs` verificando proyección 3D → 2D (centro y puntos detrás de cámara), `AxisScale` (zoom in/out) y `format_axis_value`.
-  - *Pendiente:* `ImplicitApp::render()` actualmente regenera la escena de ejemplo (esfera) e informa el método seleccionado, quedando pendiente la ejecución real de parser/motores.
+  - *Pendiente:* `ImplicitApp::render()` actualmente regenera la primitiva de ejemplo seleccionada e informa figura/método, quedando pendiente la ejecución real de parser/motores.
 
 ## 4. Qué falta por implementar (según `HojadeRuta.md`)
 

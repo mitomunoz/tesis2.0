@@ -4,9 +4,9 @@ Para evitar que el uso de agentes falle en la generación de toda la aplicación
 
 ## Lista de Hitos a cumplir
 
-1. Hito 1: La Ventana, la UI y la Cámara Orbital. **[COMPLETADO - incluye Hitos 1.1 a 1.5]**
+1. Hito 1: La Ventana, la UI y la Cámara Orbital. **[COMPLETADO - incluye Hitos 1.1 a 1.6]**
    - Objetivo: Que compile una ventana con eframe + wgpu mostrando una esfera o un cubo de prueba, un campo de texto en egui para escribir la fórmula y controles de ratón para rotar y hacer zoom in / zoom out.
-   - Base implementada: ventana `eframe + wgpu`, escena de prueba (esfera), grilla XYZ, cámara orbital y tests unitarios en `gsima2/src/shapes/mod.rs`.
+   - Base implementada: ventana `eframe + wgpu`, escena de prueba (esfera o tetraedro seleccionables), grilla XYZ, cámara orbital y tests unitarios en `gsima2/src/shapes/mod.rs`.
    - Ampliación Hito 1.1 (implementada en `gsima2/src/main.rs`):
      - Checkbox `"Mostrar gráfica de la función"` para mostrar/ocultar las mallas de escena en `Viewport3dCallback`.
      - Checkbox `"Mostrar números en ejes XYZ"` que proyecta las subdivisiones numéricas, el `0` en el origen y letras `X`, `Y`, `Z` en los semiejes positivos mediante `project_world_to_screen` / `paint_axis_labels`.
@@ -18,9 +18,9 @@ Para evitar que el uso de agentes falle en la generación de toda la aplicación
    - Ampliación Hito 1.5 **[COMPLETADO]**: Separados los métodos de renderizado en `gsima2/src/methods/`:
      - `methods/mod.rs`: enum `RenderMethod`, dispatch común de `spatial_subdivision` y helper `push_wire_box`.
      - `methods/cfk.rs`: todo lo asociado a CFK (cubicación `4×4×4` y simplexos).
-     - `methods/dual_contouring.rs`: subdivisión espacial adaptativa por octree recursivo (profundidad 1..3 refinando sobre la superficie `r = 0.5 * bound` con marcadores de vértices duales potenciales en las hojas).
+     - `methods/dual_contouring.rs`: subdivisión espacial adaptativa por octree recursivo (profundidad 1..3 refinando sobre la superficie activa `Sphere` o `Tetrahedron` de radio 1.0 con marcadores de vértices duales potenciales en las hojas).
      - `methods/raymarching.rs`: volumen delimitador del dominio de evaluación para GPU Raymarching.
-   - Ampliación Hito 1.6 **[EN PROGRESO]** : Con el fin de validar que las grillas de los métodos de renderizado funcionan correctamente (envolviendo la figura como en el caso de Dual Contouring), se agrega a opción de escoger entre 2 primitvas de figuras (la esfera y un tetraedro). Generar el código del tetraedro en el modulo correspodiente (shapes).
+   - Ampliación Hito 1.6 **[COMPLETADO]**: Agregado `gsima2/src/shapes/tetrahedron.rs` (`tetrahedron(radius)` y normales `TETRA_FACE_NORMALS`), enum `TestPrimitive` (`Sphere` / `Tetrahedron`) en `shapes/mod.rs`, selector `"Figura de prueba"` en la UI y evaluación adaptativa por aritmética de intervalos en `dual_contouring.rs` (`box_intersects_sphere` / `box_intersects_tetrahedron`) para validar que el octree envuelve correctamente la figura seleccionada.
 
 2. Hito 2: El Parser y el Evaluador de f(x,y,z). **[PENDIENTE]**
    - Objetivo: Crear un módulo aislado (parser.rs) con pruebas unitarias (cargo test) que reciba un String como "x^2 + y^2 + z^2 - 1" y devuelva el valor escalar y el gradiente ∇ f (usando diferenciación automática con números duales).

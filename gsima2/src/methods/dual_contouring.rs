@@ -1,6 +1,9 @@
 use crate::mesh::{CpuLines, LineVertex};
+use crate::shapes::{tetrahedron::TETRA_FACE_NORMALS, TestPrimitive};
 
 use super::push_wire_box;
+
+const PRIMITIVE_RADIUS: f32 = 1.0;
 
 /// Nodo del octree adaptativo usado como base espacial de Dual Contouring.
 #[derive(Debug)]
@@ -12,14 +15,11 @@ struct OctreeCell {
 }
 
 /// Construye la subdivisión espacial adaptativa (octree) para Dual Contouring
-/// centrada en `[-bound, bound]^3`, refinando las celdas cercanas a la superficie
-/// de prueba (`r = 0.5 * bound`, que en escala base corresponde a la esfera unitaria `r = 1.0`).
-pub fn spatial_subdivision(half_extent: f32, step: f32) -> CpuLines {
+/// centrada en `[-bound, bound]^3`, refinando únicamente las celdas que envuelven
+/// la superficie de la primitiva seleccionada (`Sphere` o `Tetrahedron` de radio 1.0).
+pub fn spatial_subdivision(half_extent: f32, step: f32, primitive: TestPrimitive) -> CpuLines {
     let half_cells = (half_extent / step).round().max(1.0) as i32;
     let bound = half_cells as f32 * step;
-    let target_radius = bound * 0.5;
-    // Profundidad 2 divide [-bound, bound]^3 en celdas de tamaño `step` (= bound/2),
-    // y profundidad 3 refina adaptativamente en octantes de tamaño `step/2` sobre la superficie.
     let min_depth = 1_u8;
     let max_depth = 3_u8;
 
@@ -30,7 +30,7 @@ pub fn spatial_subdivision(half_extent: f32, step: f32) -> CpuLines {
         0,
         min_depth,
         max_depth,
-        target_radius,
+        primitive,
         &mut cells,
     );
 
@@ -61,11 +61,14 @@ fn collect_octree_cells(
     depth: u8,
     min_depth: u8,
     max_depth: u8,
-    target_radius: f32,
+    primitive: TestPrimitive,
     out: &mut Vec<OctreeCell>,
 ) {
-    let intersects_shell = box_intersects_sphere(min, max, target_radius);
-    let should_split = depth < max_depth && (depth < min_depth || intersects_shell);
+    let intersects_surface = match primitive {
+        TestPrimitive::Sphere => box_intersects_sphere(min, max, PRIMITIVE_RADIUS),
+        TestPrimitive::Tetrahedron => box_intersects_tetrahedron(min, max, PRIMITIVE_RADIUS),
+    };
+    let should_split = depth < max_depth && (depth < min_depth || intersects_surface);
 
     out.push(OctreeCell {
         min,
@@ -99,7 +102,7 @@ fn collect_octree_cells(
                     depth + 1,
                     min_depth,
                     max_depth,
-                    target_radius,
+                    primitive,
                     out,
                 );
             }
@@ -107,9 +110,7 @@ fn collect_octree_cells(
     }
 }
 
-/// Comprueba por intervalos de distancia si la superficie esférica `||p|| = radius`
-/// atraviesa la caja `[min, max]`.
-fn box_intersects_sphere(min: [f32; 3], max: [f32; 3], radius: f32) -> bool {
+fn box_dist_sq_bounds(min: [f32; 3], max: [f32; 3]) -> (f32, f32) {
     let mut min_dist_sq = 0.0_f32;
     let mut max_dist_sq = 0.0_f32;
 
@@ -122,8 +123,48 @@ fn box_intersects_sphere(min: [f32; 3], max: [f32; 3], radius: f32) -> bool {
         max_dist_sq += farthest * farthest;
     }
 
+    (min_dist_sq, max_dist_sq)
+}
+
+/// Comprueba por intervalos de distancia si la superficie esférica `||p|| = radius`
+/// atraviesa la caja `[min, max]`.
+fn box_intersects_sphere(min: [f32; 3], max: [f32; 3], radius: f32) -> bool {
+    let (min_dist_sq, max_dist_sq) = box_dist_sq_bounds(min, max);
     let r_sq = radius * radius;
     min_dist_sq <= r_sq && max_dist_sq >= r_sq
+}
+
+/// Comprueba mediante aritmética de intervalos sobre los 4 semiespacios del tetraedro
+/// regular (`max_k(n_k · p - R/3) = 0`) si la frontera del tetraedro atraviesa `[min, max]`.
+fn box_intersects_tetrahedron(min: [f32; 3], max: [f32; 3], radius: f32) -> bool {
+    // Toda la figura vive dentro de su esfera circunscrita: descarte rápido en esquinas lejanas.
+    let (min_dist_sq, _) = box_dist_sq_bounds(min, max);
+    if min_dist_sq > radius * radius {
+        return false;
+    }
+
+    let offset = radius / 3.0;
+    let mut f_min = f32::NEG_INFINITY;
+    let mut f_max = f32::NEG_INFINITY;
+
+    for n in TETRA_FACE_NORMALS {
+        let mut g_min = -offset;
+        let mut g_max = -offset;
+        for axis in 0..3 {
+            let ni = n[axis];
+            let (lo, hi) = if ni >= 0.0 {
+                (min[axis], max[axis])
+            } else {
+                (max[axis], min[axis])
+            };
+            g_min += ni * lo;
+            g_max += ni * hi;
+        }
+        f_min = f_min.max(g_min);
+        f_max = f_max.max(g_max);
+    }
+
+    f_min <= 0.0 && f_max >= 0.0
 }
 
 fn push_dual_center_marker(vertices: &mut Vec<LineVertex>, min: [f32; 3], max: [f32; 3]) {
@@ -136,9 +177,18 @@ fn push_dual_center_marker(vertices: &mut Vec<LineVertex>, min: [f32; 3], max: [
     let color = [0.40, 0.95, 0.70, 0.65];
 
     let axes = [
-        ([center[0] - arm, center[1], center[2]], [center[0] + arm, center[1], center[2]]),
-        ([center[0], center[1] - arm, center[2]], [center[0], center[1] + arm, center[2]]),
-        ([center[0], center[1], center[2] - arm], [center[0], center[1], center[2] + arm]),
+        (
+            [center[0] - arm, center[1], center[2]],
+            [center[0] + arm, center[1], center[2]],
+        ),
+        (
+            [center[0], center[1] - arm, center[2]],
+            [center[0], center[1] + arm, center[2]],
+        ),
+        (
+            [center[0], center[1], center[2] - arm],
+            [center[0], center[1], center[2] + arm],
+        ),
     ];
     for (a, b) in axes {
         vertices.push(LineVertex { position: a, color });
@@ -151,23 +201,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dual_contouring_octree_generates_adaptive_cells_within_bounds() {
+    fn dual_contouring_octree_wraps_both_sphere_and_tetrahedron() {
         let half = 2.0_f32;
         let step = 1.0_f32;
-        let lines = spatial_subdivision(half, step);
 
-        assert!(!lines.vertices.is_empty());
-        assert_eq!(lines.vertices.len() % 2, 0);
-        assert!(lines
-            .vertices
-            .iter()
-            .all(|v| v.position.iter().all(|&c| c.abs() <= half + 1e-6)));
+        let sphere_lines = spatial_subdivision(half, step, TestPrimitive::Sphere);
+        let tetra_lines = spatial_subdivision(half, step, TestPrimitive::Tetrahedron);
 
-        // Debe existir refinamiento de profundidad 3 (hojas con marcadores de vértice dual).
-        let has_dual_markers = lines
-            .vertices
-            .iter()
-            .any(|v| v.color == [0.40, 0.95, 0.70, 0.65]);
-        assert!(has_dual_markers);
+        for lines in [&sphere_lines, &tetra_lines] {
+            assert!(!lines.vertices.is_empty());
+            assert_eq!(lines.vertices.len() % 2, 0);
+            assert!(lines
+                .vertices
+                .iter()
+                .all(|v| v.position.iter().all(|&c| c.abs() <= half + 1e-6)));
+            assert!(lines
+                .vertices
+                .iter()
+                .any(|v| v.color == [0.40, 0.95, 0.70, 0.65]));
+        }
+
+        // El tetraedro ocupa menos volumen superficial que la esfera unitaria,
+        // por lo que su envolvente refinada produce un conjunto distinto de celdas.
+        assert_ne!(sphere_lines.vertices.len(), tetra_lines.vertices.len());
+    }
+
+    #[test]
+    fn tetrahedron_interval_test_rejects_far_octant_and_accepts_face_octant() {
+        // Esquina lejana fuera de la esfera circunscrita -> rechazada.
+        assert!(!box_intersects_tetrahedron([1.0, 1.0, 1.0], [2.0, 2.0, 2.0], 1.0));
+        // Octante opuesto a una cara (totalmente fuera de ese semiespacio) -> rechazado.
+        assert!(!box_intersects_tetrahedron([-1.0, -1.0, -1.0], [-0.5, -0.5, -0.5], 1.0));
+        // Octante que contiene el vértice v0=(1/sqrt(3), 1/sqrt(3), 1/sqrt(3)) -> aceptado.
+        assert!(box_intersects_tetrahedron([0.5, 0.5, 0.5], [1.0, 1.0, 1.0], 1.0));
     }
 }

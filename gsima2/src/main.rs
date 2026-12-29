@@ -10,6 +10,7 @@ use glam::{Mat4, Vec3};
 
 use mesh::{CpuLines, CpuMesh, LineVertex, Vertex, LINE_VERTEX_ATTRS, VERTEX_ATTRS};
 use methods::RenderMethod;
+use shapes::TestPrimitive;
 
 // ---------------------------------------------------------------------------
 // Shader (WGSL): iluminación Blinn-Phong con una luz direccional fija.
@@ -612,6 +613,7 @@ fn paint_axis_labels(
 struct ImplicitApp {
     expression: String,
     status: String,
+    primitive: TestPrimitive,
     show_surface: bool,
     show_grid: bool,
     show_axis_numbers: bool,
@@ -620,13 +622,13 @@ struct ImplicitApp {
     render_method: RenderMethod,
     camera: OrbitCamera,
     last_grid_scale: (f32, f32),
-    last_subdivision_state: (f32, f32, RenderMethod, bool),
+    last_subdivision_state: (f32, f32, RenderMethod, TestPrimitive, bool),
     render_state: egui_wgpu::RenderState,
 }
 
-/// Construye la esfera de ejemplo centrada en el origen.
-fn build_scene_meshes() -> Vec<CpuMesh> {
-    vec![shapes::uv_sphere(1.0, 48, 96).with_color([0.25, 0.55, 0.95])]
+/// Construye la figura de prueba seleccionada centrada en el origen.
+fn build_scene_meshes(primitive: TestPrimitive) -> Vec<CpuMesh> {
+    vec![primitive.mesh()]
 }
 
 impl ImplicitApp {
@@ -636,7 +638,8 @@ impl ImplicitApp {
             .clone()
             .expect("Se requiere el backend wgpu (NativeOptions::renderer = Wgpu)");
 
-        let meshes = build_scene_meshes();
+        let primitive = TestPrimitive::Sphere;
+        let meshes = build_scene_meshes(primitive);
         let camera = OrbitCamera::default();
         let axis_scale = AxisScale::from_camera_distance(camera.distance);
         let render_method = RenderMethod::Cfk;
@@ -644,6 +647,7 @@ impl ImplicitApp {
         let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
         let subdivision = methods::spatial_subdivision(
             render_method,
+            primitive,
             axis_scale.subdivision_half,
             axis_scale.step,
             show_cfk_simplices,
@@ -663,7 +667,8 @@ impl ImplicitApp {
 
         Self {
             expression: "x^2 + y^2 + z^2 - 1".to_owned(),
-            status: "Listo. Escena de ejemplo: esfera.".to_owned(),
+            status: format!("Listo. Escena de ejemplo: {}.", primitive.label()),
+            primitive,
             show_surface: true,
             show_grid: true,
             show_axis_numbers: true,
@@ -676,24 +681,30 @@ impl ImplicitApp {
                 axis_scale.subdivision_half,
                 axis_scale.step,
                 render_method,
+                primitive,
                 show_cfk_simplices,
             ),
             render_state,
         }
     }
 
-    /// TODO: parsear `self.expression`, evaluar f(x, y, z) y ejecutar el método
-    /// seleccionado (`self.render_method`). Por ahora solo regenera las mallas
-    /// de ejemplo para validar el flujo CPU -> GPU.
-    fn render(&mut self) {
-        let meshes = build_scene_meshes();
+    fn upload_scene_meshes(&self) {
+        let meshes = build_scene_meshes(self.primitive);
         let mut renderer = self.render_state.renderer.write();
         if let Some(res) = renderer.callback_resources.get_mut::<Renderer3d>() {
             res.set_meshes(&self.render_state.device, &meshes);
         }
+    }
+
+    /// TODO: parsear `self.expression`, evaluar f(x, y, z) y ejecutar el método
+    /// seleccionado (`self.render_method`). Por ahora solo regenera la primitiva
+    /// de ejemplo para validar el flujo CPU -> GPU.
+    fn render(&mut self) {
+        self.upload_scene_meshes();
         self.status = format!(
-            "Expresión: f(x,y,z) = {} | Método: {} (parser y motores pendientes)",
+            "Expresión: f(x,y,z) = {} | Figura: {} | Método: {} (parser y motores pendientes)",
             self.expression,
+            self.primitive.label(),
             self.render_method.label()
         );
     }
@@ -715,6 +726,24 @@ impl eframe::App for ImplicitApp {
                 if ui.button("Renderizar").clicked() {
                     self.render();
                 }
+
+                ui.separator();
+                ui.strong("Figura de prueba");
+                ui.horizontal(|ui| {
+                    for primitive in TestPrimitive::ALL {
+                        if ui
+                            .radio_value(&mut self.primitive, primitive, primitive.label())
+                            .changed()
+                        {
+                            self.upload_scene_meshes();
+                            self.status = format!(
+                                "Figura de prueba: {} (validando grilla de {}).",
+                                self.primitive.label(),
+                                self.render_method.label()
+                            );
+                        }
+                    }
+                });
 
                 ui.separator();
                 ui.strong("Visualización");
@@ -784,13 +813,14 @@ impl eframe::App for ImplicitApp {
                     }
                 }
 
-                // Actualizar grilla y subdivisión cuando cambia la escala o el método
+                // Actualizar grilla y subdivisión cuando cambia la escala, el método o la figura
                 let axis_scale = AxisScale::from_camera_distance(self.camera.distance);
                 let grid_key = (axis_scale.grid_half, axis_scale.step);
                 let sub_key = (
                     axis_scale.subdivision_half,
                     axis_scale.step,
                     self.render_method,
+                    self.primitive,
                     self.show_cfk_simplices,
                 );
                 if grid_key != self.last_grid_scale || sub_key != self.last_subdivision_state {
@@ -804,6 +834,7 @@ impl eframe::App for ImplicitApp {
                         if sub_key != self.last_subdivision_state {
                             let subdivision = methods::spatial_subdivision(
                                 self.render_method,
+                                self.primitive,
                                 axis_scale.subdivision_half,
                                 axis_scale.step,
                                 self.show_cfk_simplices,

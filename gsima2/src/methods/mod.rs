@@ -1,4 +1,5 @@
 use crate::mesh::{CpuLines, LineVertex};
+use crate::shapes::TestPrimitive;
 
 pub mod cfk;
 pub mod dual_contouring;
@@ -27,13 +28,16 @@ impl RenderMethod {
 /// Genera las líneas de subdivisión espacial correspondientes al método activo.
 pub fn spatial_subdivision(
     method: RenderMethod,
+    primitive: TestPrimitive,
     half_extent: f32,
     step: f32,
     show_cfk_simplices: bool,
 ) -> CpuLines {
     match method {
         RenderMethod::Cfk => cfk::spatial_subdivision(half_extent, step, show_cfk_simplices),
-        RenderMethod::DualContouring => dual_contouring::spatial_subdivision(half_extent, step),
+        RenderMethod::DualContouring => {
+            dual_contouring::spatial_subdivision(half_extent, step, primitive)
+        }
         RenderMethod::Raymarching => raymarching::spatial_subdivision(half_extent),
     }
 }
