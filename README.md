@@ -54,6 +54,23 @@ Buscando revivir la experiencia de alto rendimiento de C++/OpenGL pero con tecno
 
 Durante el desarrollo de la tesis en los 90s usamos el método de Triangulación Coxeter-Freudenthal-Kuhn (CFK). Buscando la comparación de esos años hasta hoy exploraremos el renderizado directo por raymarching en GPU, habilitando la posibilidad de cambiar de uno a otro.
 
+## Ejemplos de funciones implicitas famosas
+
+- La **superficie de Chmutov** (a veces escrita como Schmutov) es una familia de superficies algebraicas implícitas famosas por tener una cantidad muy alta de puntos singulares (nodos o puntos dobles ordinarios) para un grado polinómico dado.
+
+> (8x^4 - 8x^2 + 1) + (8y^4 - 8y^2 + 1) + (8z^4 - 8z^2 + 1) = 0
+
+- Torus-Sorta
+
+> 4(x^2 + (y^2 + z^2)^2) + 17x^2( y^2 + z^2) - 20(x^2 + y^2 + z^2) + 17 = 0
+
+- Bifolia
+
+> (x^2 + y^2 + z^2)^2 - 3 (x^2 + z^2)^y =0
+
+
+-- Referencias: http://xtsunxet.usc.es/cordero/implicitas/
+
 ## Para compilar el proyecto
 
 ```bash
