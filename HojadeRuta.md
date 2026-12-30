@@ -22,10 +22,12 @@ Para evitar que el uso de agentes falle en la generación de toda la aplicación
      - `methods/raymarching.rs`: volumen delimitador del dominio de evaluación para GPU Raymarching.
    - Ampliación Hito 1.6 **[COMPLETADO]**: Agregado `gsima2/src/shapes/tetrahedron.rs` (`tetrahedron(radius)` y normales `TETRA_FACE_NORMALS`), enum `TestPrimitive` (`Sphere` / `Tetrahedron`) en `shapes/mod.rs`, selector `"Figura de prueba"` en la UI y evaluación adaptativa por aritmética de intervalos en `dual_contouring.rs` (`box_intersects_sphere` / `box_intersects_tetrahedron`) para validar que el octree envuelve correctamente la figura seleccionada.
 
-2. Hito 2: El Parser y el Evaluador de f(x,y,z). **[PENDIENTE]**
+2. Hito 2: El Parser y el Evaluador de f(x,y,z). **[COMPLETADO - incluye Ampliación 2.1]**
    - Objetivo: Crear un módulo aislado (parser.rs) con pruebas unitarias (cargo test) que reciba un String como "x^2 + y^2 + z^2 - 1" y devuelva el valor escalar y el gradiente ∇ f (usando diferenciación automática con números duales).
-  
-3. Hito 3: El Octree Adaptativo y Extracción de Malla.
+   - Implementado en `gsima2/src/parser.rs`: `Dual3`, `Expr::parse`, `Expr::eval`, `Expr::eval_dual`, soporte de multiplicación implícita, precedencia estándar, ecuaciones `izq = der`, funciones trigonométricas/hiperbólicas/CSG (`sin`, `cos`, `tan`, `sqrt`, `abs`, `exp`, `ln`, `log`, `min`, `max`, `pow`, etc.), validación en `ImplicitApp::render` y 7 pruebas unitarias.
+   - Ampliación 2.1 **[COMPLETADO]**: Habilitado el selector de `"Escena"` (`Esfera`, `Tetraedro`, `Fórmula f=0`); al pulsar `"Renderizar"`, presionar Enter o elegir `"Fórmula f=0"`, `methods::cfk::extract_mesh(&expr, bound, 32)` extrae la malla de la función ingresada con normales analíticas `Dual3` reemplazando las figuras de prueba, mientras el octree de `dual_contouring.rs` también envuelve la fórmula mediante `SubdivisionTarget::Formula`.
+
+3. Hito 3: El Octree Adaptativo y Extracción de Malla. **[PENDIENTE]**
    - Objetivo: Implementar la subdivisión espacial en CPU (paralelizada con rayon) usando aritmética de intervalos o evaluación adaptativa para descartar regiones vacías, generando los vértices, normales e índices de triángulos (con Dual Contouring o Surface Nets).
   
 4. Hito 4: Conexión Dinámica a GPU.

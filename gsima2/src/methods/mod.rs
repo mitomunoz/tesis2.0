@@ -1,4 +1,5 @@
 use crate::mesh::{CpuLines, LineVertex};
+use crate::parser::Expr;
 use crate::shapes::TestPrimitive;
 
 pub mod cfk;
@@ -25,10 +26,17 @@ impl RenderMethod {
     }
 }
 
+/// Geometría objetivo que la subdivisión espacial adaptativa debe envolver.
+#[derive(Clone, Copy)]
+pub enum SubdivisionTarget<'a> {
+    Primitive(TestPrimitive),
+    Formula(&'a Expr),
+}
+
 /// Genera las líneas de subdivisión espacial correspondientes al método activo.
 pub fn spatial_subdivision(
     method: RenderMethod,
-    primitive: TestPrimitive,
+    target: SubdivisionTarget<'_>,
     half_extent: f32,
     step: f32,
     show_cfk_simplices: bool,
@@ -36,7 +44,7 @@ pub fn spatial_subdivision(
     match method {
         RenderMethod::Cfk => cfk::spatial_subdivision(half_extent, step, show_cfk_simplices),
         RenderMethod::DualContouring => {
-            dual_contouring::spatial_subdivision(half_extent, step, primitive)
+            dual_contouring::spatial_subdivision(half_extent, step, target)
         }
         RenderMethod::Raymarching => raymarching::spatial_subdivision(half_extent),
     }

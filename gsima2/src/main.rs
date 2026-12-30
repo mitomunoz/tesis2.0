@@ -1,5 +1,6 @@
 mod mesh;
 mod methods;
+mod parser;
 mod shapes;
 
 use bytemuck::{Pod, Zeroable};
@@ -9,7 +10,8 @@ use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3};
 
 use mesh::{CpuLines, CpuMesh, LineVertex, Vertex, LINE_VERTEX_ATTRS, VERTEX_ATTRS};
-use methods::RenderMethod;
+use methods::{RenderMethod, SubdivisionTarget};
+use parser::Expr;
 use shapes::TestPrimitive;
 
 // ---------------------------------------------------------------------------
@@ -610,10 +612,18 @@ fn paint_axis_labels(
 // ---------------------------------------------------------------------------
 // Aplicación
 // ---------------------------------------------------------------------------
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SceneSource {
+    Primitive(TestPrimitive),
+    Formula,
+}
+
 struct ImplicitApp {
     expression: String,
     status: String,
-    primitive: TestPrimitive,
+    scene_source: SceneSource,
+    parsed_expr: Option<Expr>,
+    formula_version: u64,
     show_surface: bool,
     show_grid: bool,
     show_axis_numbers: bool,
@@ -622,12 +632,12 @@ struct ImplicitApp {
     render_method: RenderMethod,
     camera: OrbitCamera,
     last_grid_scale: (f32, f32),
-    last_subdivision_state: (f32, f32, RenderMethod, TestPrimitive, bool),
+    last_subdivision_state: (f32, f32, RenderMethod, SceneSource, u64, bool),
     render_state: egui_wgpu::RenderState,
 }
 
 /// Construye la figura de prueba seleccionada centrada en el origen.
-fn build_scene_meshes(primitive: TestPrimitive) -> Vec<CpuMesh> {
+fn build_primitive_meshes(primitive: TestPrimitive) -> Vec<CpuMesh> {
     vec![primitive.mesh()]
 }
 
@@ -639,7 +649,8 @@ impl ImplicitApp {
             .expect("Se requiere el backend wgpu (NativeOptions::renderer = Wgpu)");
 
         let primitive = TestPrimitive::Sphere;
-        let meshes = build_scene_meshes(primitive);
+        let scene_source = SceneSource::Primitive(primitive);
+        let meshes = build_primitive_meshes(primitive);
         let camera = OrbitCamera::default();
         let axis_scale = AxisScale::from_camera_distance(camera.distance);
         let render_method = RenderMethod::Cfk;
@@ -647,7 +658,7 @@ impl ImplicitApp {
         let grid = shapes::xyz_grid(axis_scale.grid_half, axis_scale.step);
         let subdivision = methods::spatial_subdivision(
             render_method,
-            primitive,
+            SubdivisionTarget::Primitive(primitive),
             axis_scale.subdivision_half,
             axis_scale.step,
             show_cfk_simplices,
@@ -667,8 +678,13 @@ impl ImplicitApp {
 
         Self {
             expression: "x^2 + y^2 + z^2 - 1".to_owned(),
-            status: format!("Listo. Escena de ejemplo: {}.", primitive.label()),
-            primitive,
+            status: format!(
+                "Listo. Mostrando figura de prueba ({}); pulsa 'Renderizar' para graficar la fórmula.",
+                primitive.label()
+            ),
+            scene_source,
+            parsed_expr: None,
+            formula_version: 0,
             show_surface: true,
             show_grid: true,
             show_axis_numbers: true,
@@ -681,32 +697,53 @@ impl ImplicitApp {
                 axis_scale.subdivision_half,
                 axis_scale.step,
                 render_method,
-                primitive,
+                scene_source,
+                0,
                 show_cfk_simplices,
             ),
             render_state,
         }
     }
 
-    fn upload_scene_meshes(&self) {
-        let meshes = build_scene_meshes(self.primitive);
+    fn upload_meshes(&self, meshes: &[CpuMesh]) {
         let mut renderer = self.render_state.renderer.write();
         if let Some(res) = renderer.callback_resources.get_mut::<Renderer3d>() {
-            res.set_meshes(&self.render_state.device, &meshes);
+            res.set_meshes(&self.render_state.device, meshes);
         }
     }
 
-    /// TODO: parsear `self.expression`, evaluar f(x, y, z) y ejecutar el método
-    /// seleccionado (`self.render_method`). Por ahora solo regenera la primitiva
-    /// de ejemplo para validar el flujo CPU -> GPU.
+    /// Parsea `self.expression`, reemplaza la figura de prueba por la malla
+    /// extraída de `f(x, y, z) = 0` dentro del dominio activo y actualiza el estado.
     fn render(&mut self) {
-        self.upload_scene_meshes();
-        self.status = format!(
-            "Expresión: f(x,y,z) = {} | Figura: {} | Método: {} (parser y motores pendientes)",
-            self.expression,
-            self.primitive.label(),
-            self.render_method.label()
-        );
+        match Expr::parse(&self.expression) {
+            Ok(expr) => {
+                let axis_scale = AxisScale::from_camera_distance(self.camera.distance);
+                let bound = axis_scale.subdivision_half;
+                let mesh = methods::cfk::extract_mesh(&expr, bound, 32);
+                let tri_count = mesh.indices.len() / 3;
+                let vert_count = mesh.vertices.len();
+
+                self.upload_meshes(&[mesh]);
+                self.scene_source = SceneSource::Formula;
+                self.parsed_expr = Some(expr);
+                self.formula_version += 1;
+
+                self.status = if tri_count == 0 {
+                    format!(
+                        "Sin superficie en [-{bound}..{bound}]³ para f(x,y,z) = {} (prueba hacer zoom out o ajustar la ecuación)",
+                        self.expression
+                    )
+                } else {
+                    format!(
+                        "Graficada f(x,y,z) = {} ({tri_count} triángulos, {vert_count} vértices) en [-{bound}..{bound}]³",
+                        self.expression
+                    )
+                };
+            }
+            Err(err) => {
+                self.status = format!("Error de sintaxis: {err}");
+            }
+        }
     }
 }
 
@@ -718,30 +755,39 @@ impl eframe::App for ImplicitApp {
             .show(ctx, |ui| {
                 ui.heading("Superficie implícita");
                 ui.label("f(x, y, z) = 0");
-                ui.add(
+                let expr_response = ui.add(
                     egui::TextEdit::singleline(&mut self.expression)
                         .desired_width(f32::INFINITY)
                         .hint_text("x^2 + y^2 + z^2 - 1"),
                 );
-                if ui.button("Renderizar").clicked() {
+                let enter_pressed =
+                    expr_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Renderizar").clicked() || enter_pressed {
                     self.render();
                 }
 
                 ui.separator();
-                ui.strong("Figura de prueba");
-                ui.horizontal(|ui| {
+                ui.strong("Escena");
+                ui.horizontal_wrapped(|ui| {
                     for primitive in TestPrimitive::ALL {
+                        let source = SceneSource::Primitive(primitive);
                         if ui
-                            .radio_value(&mut self.primitive, primitive, primitive.label())
-                            .changed()
+                            .radio_value(&mut self.scene_source, source, primitive.label())
+                            .clicked()
                         {
-                            self.upload_scene_meshes();
+                            self.upload_meshes(&build_primitive_meshes(primitive));
                             self.status = format!(
                                 "Figura de prueba: {} (validando grilla de {}).",
-                                self.primitive.label(),
+                                primitive.label(),
                                 self.render_method.label()
                             );
                         }
+                    }
+                    if ui
+                        .radio_value(&mut self.scene_source, SceneSource::Formula, "Fórmula f=0")
+                        .clicked()
+                    {
+                        self.render();
                     }
                 });
 
@@ -813,17 +859,27 @@ impl eframe::App for ImplicitApp {
                     }
                 }
 
-                // Actualizar grilla y subdivisión cuando cambia la escala, el método o la figura
+                // Actualizar grilla y subdivisión cuando cambia escala, método o escena
                 let axis_scale = AxisScale::from_camera_distance(self.camera.distance);
                 let grid_key = (axis_scale.grid_half, axis_scale.step);
                 let sub_key = (
                     axis_scale.subdivision_half,
                     axis_scale.step,
                     self.render_method,
-                    self.primitive,
+                    self.scene_source,
+                    self.formula_version,
                     self.show_cfk_simplices,
                 );
                 if grid_key != self.last_grid_scale || sub_key != self.last_subdivision_state {
+                    let target = match (self.scene_source, self.parsed_expr.as_ref()) {
+                        (SceneSource::Primitive(primitive), _) => {
+                            SubdivisionTarget::Primitive(primitive)
+                        }
+                        (SceneSource::Formula, Some(expr)) => SubdivisionTarget::Formula(expr),
+                        (SceneSource::Formula, None) => {
+                            SubdivisionTarget::Primitive(TestPrimitive::Sphere)
+                        }
+                    };
                     let mut renderer = self.render_state.renderer.write();
                     if let Some(res) = renderer.callback_resources.get_mut::<Renderer3d>() {
                         if grid_key != self.last_grid_scale {
@@ -834,7 +890,7 @@ impl eframe::App for ImplicitApp {
                         if sub_key != self.last_subdivision_state {
                             let subdivision = methods::spatial_subdivision(
                                 self.render_method,
-                                self.primitive,
+                                target,
                                 axis_scale.subdivision_half,
                                 axis_scale.step,
                                 self.show_cfk_simplices,

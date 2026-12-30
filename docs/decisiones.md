@@ -97,6 +97,26 @@ Aquí se registran las definiciones técnicas y acuerdos relevantes tomados en c
   - Evaluar la intersección del octree con el tetraedro mediante aritmética de intervalos sobre los 4 semiespacios `max_k(n_k · p - R/3) = 0` combinada con descarte rápido por esfera circunscrita (`min_dist_sq <= R^2`) para eliminar falsos positivos en esquinas lejanas.
 - **Motivo:** Validar con geometría plana y aristas agudas el refinamiento adaptativo del octree usando el mismo principio de aritmética de intervalos que se generalizará en los Hitos 2 y 3.
 
+## DEC-014: Parser recursivo descendente con diferenciación automática `Dual3` en `f64` (Hito 2)
+- **Fecha:** 2026-12-29.
+- **Contexto:** El Hito 2 requiere interpretar expresiones matemáticas `f(x, y, z)` en un módulo aislado (`parser.rs`) que calcule simultáneamente el valor escalar y el gradiente exacto $\nabla f$.
+- **Decisión:**
+  - Implementar un lexer y parser recursivo descendente propio sin dependencias externas en `gsima2/src/parser.rs` (`Expr::parse`, `ParseError` con posición, `Dual3`).
+  - Evaluar en `f64` para mantener precisión numérica en derivadas parciales y conversiones futuras.
+  - Soportar multiplicación implícita (`2x`, `2(x+1)`, `x y`), exponentes asociativos a la derecha con precedencia superior al menos unario (`-x^2` = `-(x^2)` y `x^-2` = `x^(-2)`), ecuaciones `izq = der` (normalizadas a `izq - der`), constantes (`pi`, `tau`, `e`) y funciones (`sin`/`sen`, `cos`, `tan`, `sqrt`, `abs`, `exp`, `ln`, `log`, `sinh`, `cosh`, `tanh`, `asin`, `acos`, `atan`, `pow`, `min`, `max`).
+  - Manejar exponentes constantes en `Dual3::pow` directamente con `powi`/`powf` en lugar de `exp(v * ln(u))` para evitar `NaN` en bases negativas o nulas (como `x^2` en `x <= 0`).
+  - Conectar `Expr::parse` al botón `"Renderizar"` de `ImplicitApp` para validar la expresión.
+- **Motivo:** Evitar cajas negras o dependencias pesadas, garantizar gradientes exactos sin diferencias finitas y dejar el AST (`Node`) listo para evaluar aritmética de intervalos en el Hito 3.
+
+## DEC-015: Reemplazo de primitivas de prueba por malla extraída desde `Expr` (Ampliación 2.1)
+- **Fecha:** 2026-12-29.
+- **Contexto:** Se pidió reemplazar la esfera y el tetraedro de prueba por la evaluación real de la función ingresada en el campo de texto antes de completar el octree adaptativo paralelo (Hito 3) y el motor Dual Contouring/Raymarching (Hito 4).
+- **Decisión:**
+  - Introducir `SceneSource` (`Primitive(TestPrimitive)` | `Formula`) en `ImplicitApp` para conservar las primitivas de validación de grillas y habilitar el reemplazo inmediato al pulsar `"Renderizar"`, presionar `Enter` o seleccionar `"Fórmula f=0"`.
+  - Implementar `methods::cfk::extract_mesh(expr, half_extent, resolution)` (triangulación de 6 tetraedros CFK por celda sobre `[-subdivision_half, subdivision_half]^3` a resolución `32³`) usando `expr.eval(...)` para obtener posiciones interpoladas y normales exactas `Dual3`, descartando celdas con valores no finitos (`NaN`/`inf`) y orientando el devanado de triángulos con el gradiente.
+  - Agregar `SubdivisionTarget` (`Primitive` | `Formula`) en `methods/mod.rs` y `box_intersects_formula` en `dual_contouring.rs` (muestreo `3×3×3` preliminar) para que el octree envuelva también cualquier fórmula ingresada mientras llega la aritmética de intervalos del Hito 3.
+- **Motivo:** Permitir visualizar superficies implícitas arbitrarias desde hoy usando el pipeline CFK y el parser con `Dual3`, sin adelantar prematuramente las dependencias (`rayon`) ni la complejidad QEF del Hito 3.
+
 ---
 
 ### Plantilla para nuevas decisiones
