@@ -68,6 +68,9 @@ Durante el desarrollo de la tesis en los 90s usamos el método de Triangulación
 
 > (x^2 + y^2 + z^2)^2 - 3 (x^2 + z^2)^y =0
 
+- Cúbica de CayLey
+
+>  x^2 y + x^2 z + y^2 x + y^2 z + z^2 y + z^2 x - (2/5)(x y + x z + y z) = 0
 
 -- Referencias: http://xtsunxet.usc.es/cordero/implicitas/
 
