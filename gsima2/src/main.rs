@@ -1,3 +1,4 @@
+mod history;
 mod mesh;
 mod methods;
 mod parser;
@@ -9,6 +10,7 @@ use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor
 use eframe::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3};
 
+use history::FunctionHistory;
 use mesh::{CpuLines, CpuMesh, LineVertex, Vertex, LINE_VERTEX_ATTRS, VERTEX_ATTRS};
 use methods::{RenderMethod, SubdivisionTarget};
 use parser::Expr;
@@ -621,6 +623,7 @@ enum SceneSource {
 struct ImplicitApp {
     expression: String,
     status: String,
+    history: FunctionHistory,
     scene_source: SceneSource,
     parsed_expr: Option<Expr>,
     formula_version: u64,
@@ -682,6 +685,7 @@ impl ImplicitApp {
                 "Listo. Mostrando figura de prueba ({}); pulsa 'Renderizar' para graficar la fórmula.",
                 primitive.label()
             ),
+            history: FunctionHistory::load_default(),
             scene_source,
             parsed_expr: None,
             formula_version: 0,
@@ -734,8 +738,14 @@ impl ImplicitApp {
                         self.expression
                     )
                 } else {
+                    let history_warn = self
+                        .history
+                        .record(&self.expression)
+                        .err()
+                        .map(|e| format!(" [no se pudo guardar historial: {e}]"))
+                        .unwrap_or_default();
                     format!(
-                        "Graficada f(x,y,z) = {} ({tri_count} triángulos, {vert_count} vértices) en [-{bound}..{bound}]³",
+                        "Graficada f(x,y,z) = {} ({tri_count} triángulos, {vert_count} vértices) en [-{bound}..{bound}]³{history_warn}",
                         self.expression
                     )
                 };
@@ -762,7 +772,34 @@ impl eframe::App for ImplicitApp {
                 );
                 let enter_pressed =
                     expr_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button("Renderizar").clicked() || enter_pressed {
+                let mut picked_from_history: Option<String> = None;
+                ui.horizontal(|ui| {
+                    if ui.button("Renderizar").clicked() || enter_pressed {
+                        self.render();
+                    }
+
+                    let history_entries = self.history.entries();
+                    let history_label = if history_entries.is_empty() {
+                        "Historial (vacío)".to_owned()
+                    } else {
+                        format!("Historial ({})", history_entries.len())
+                    };
+                    ui.add_enabled_ui(!history_entries.is_empty(), |ui| {
+                        egui::ComboBox::from_id_salt("function_history")
+                            .selected_text(history_label)
+                            .width(ui.available_width())
+                            .show_ui(ui, |ui| {
+                                for entry in history_entries {
+                                    let selected = entry == self.expression.trim();
+                                    if ui.selectable_label(selected, entry).clicked() {
+                                        picked_from_history = Some(entry.clone());
+                                    }
+                                }
+                            });
+                    });
+                });
+                if let Some(formula) = picked_from_history {
+                    self.expression = formula;
                     self.render();
                 }
 

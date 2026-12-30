@@ -117,6 +117,15 @@ Aquí se registran las definiciones técnicas y acuerdos relevantes tomados en c
   - Agregar `SubdivisionTarget` (`Primitive` | `Formula`) en `methods/mod.rs` y `box_intersects_formula` en `dual_contouring.rs` (muestreo `3×3×3` preliminar) para que el octree envuelva también cualquier fórmula ingresada mientras llega la aritmética de intervalos del Hito 3.
 - **Motivo:** Permitir visualizar superficies implícitas arbitrarias desde hoy usando el pipeline CFK y el parser con `Dual3`, sin adelantar prematuramente las dependencias (`rayon`) ni la complejidad QEF del Hito 3.
 
+## DEC-016: Historial persistente de fórmulas en `<profile>/.gsima/history` (Hito 1.7)
+- **Fecha:** 2026-12-30.
+- **Contexto:** Se requiere recordar entre sesiones las fórmulas `f(x, y, z) = 0` ingresadas por el usuario y seleccionarlas rápidamente desde un dropdown en la UI.
+- **Decisión:**
+  - Implementar `FunctionHistory` en `gsima2/src/history.rs` sin dependencias externas (`std::fs`), guardando texto plano UTF-8 con una fórmula por línea en `<HOME o USERPROFILE>/.gsima/history` (tope de 50 entradas, orden MRU sin duplicados).
+  - Registrar una entrada únicamente cuando `Expr::parse` tiene éxito **y** la extracción genera una superficie no vacía (`tri_count > 0`) para no contaminar el historial con fórmulas inválidas o vacías.
+  - Mostrar un `egui::ComboBox` junto al botón `"Renderizar"` que carga y renderiza automáticamente la fórmula elegida.
+- **Motivo:** Mantener cero dependencias nuevas, compatibilidad macOS/Linux/Windows y aislamiento de archivos locales de usuario fuera del repositorio Git.
+
 ---
 
 ### Plantilla para nuevas decisiones
